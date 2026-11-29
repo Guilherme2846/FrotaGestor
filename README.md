@@ -8,9 +8,15 @@ A média em km/L utiliza os intervalos entre tanques completos da mesma placa. O
 
 Nos relatórios, filtre por datas, placa, modelo, posto e motorista. Os filtros de posto e motorista identificam a nota que encerra o intervalo. Use Resumo gerencial A4 para o fechamento por placa e Conferência A4 para as notas. O resumo mostra dois custos por km: diesel e diesel + ARLA. Ambos usam os gastos dos intervalos válidos, incluindo compras parciais e, no indicador conjunto, compras avulsas de ARLA.
 
-Os dados locais ficam em dados/abastecimentos.sqlite, fora do Git. Baixar backup gera uma cópia SQLite consistente durante o uso. Para recuperar uma cópia, feche o sistema, guarde o banco atual separadamente e coloque a cópia com o nome abastecimentos.sqlite na pasta dados. O arquivo de backup contém os cadastros e notas em texto recuperável: guarde-o em local privado.
+## Login e dados de cada conta
 
-Abra Abrir_Demonstracao.cmd para testar com dados fictícios na aba que o atalho abrir (porta 8012 ou outra porta local disponível). A demonstração usa dados/demonstracao.sqlite.
+Na primeira abertura, copie o código exibido na janela do programa e escolha **Criar conta**. Use seu e-mail e uma senha exclusiva com pelo menos 15 caracteres. A primeira conta assume a base que já existia nessa instalação. Contas seguintes têm bancos separados; na demonstração, cada uma recebe dados de exemplo. O cadastro usa o e-mail como identificador local, sem envio de mensagens ou verificação de e-mail.
+
+O login protege as telas, alterações, relatórios, CSV e backup. A sessão expira após 30 minutos sem requisições ou 12 horas de uso. **Sair** encerra o acesso naquele navegador. O aplicativo continua escutando apenas em 127.0.0.1.
+
+**Baixar backup** exporta apenas as notas e cadastros da conta conectada. Para guardar a instalação completa, feche todas as instâncias e copie a pasta dados inteira para um local privado. Essa pasta contém os arquivos de identidade e as bases individuais; mantenha-os juntos ao mudar de computador. O banco de frota e os backups não são criptografados. A proteção contra acesso direto aos arquivos depende da conta do Windows e das permissões da pasta.
+
+Abra Abrir_Demonstracao.cmd para experimentar na aba que o atalho abrir. A demonstração tem contas e bases próprias.
 
 ## Primeira utilização
 
