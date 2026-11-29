@@ -39,11 +39,12 @@ class ContasTeste(unittest.TestCase):
         self.contas = Contas(legado)
         self.senha = 'senha para teste temporário'
 
-    def requisicao(self, rota, cookie='', dados=None):
+    def requisicao(self, rota, cookie='', dados=None, origem=None):
         corpo = urlencode(dados or {}).encode()
         metodo = 'POST' if dados is not None else 'GET'
+        cab_origem = f'Origin: {origem}\r\n' if origem is not None else ''
         pedido = (f'{metodo} {rota} HTTP/1.0\r\nHost: 127.0.0.1:{app.PORT}\r\nCookie: {cookie}\r\n'
-                  f'Content-Length: {len(corpo)}\r\n\r\n').encode()+corpo
+                  f'{cab_origem}Content-Length: {len(corpo)}\r\n\r\n').encode()+corpo
         sock = BufferSocket(pedido)
         HandlerTeste(sock, ('127.0.0.1',12345), SimpleNamespace(contas=self.contas))
         resposta = HTTPResponse(BufferSocket(sock.saida.getvalue()))
@@ -90,6 +91,23 @@ class ContasTeste(unittest.TestCase):
         with closing(self.contas.conectar()) as con:
             con.execute('update sessoes set atividade=0');con.commit()
         self.assertEqual(self.requisicao('/backup',b)[0],303)
+
+    def test_formulario_reaberto(self):
+        _, cab, pagina = self.requisicao('/criar-conta')
+        self.assertEqual(cab['Referrer-Policy'],'same-origin')
+        antigo = self.contas.form_token
+        self.contas = Contas(self.contas.legado)
+        dados = dict(email='a@d.test',senha=self.senha,confirmacao=self.senha,codigo=self.contas.codigo,token=antigo)
+        origem = f'http://127.0.0.1:{app.PORT}'
+        status, _, pagina = self.requisicao('/criar-conta',dados=dados,origem=origem)
+        self.assertEqual(status,422)
+        self.assertIn(self.contas.form_token.encode(),pagina)
+        self.assertNotIn(self.senha.encode(),pagina)
+        dados['token']=self.contas.form_token
+        for bloqueada in ('null','https://example.org'):
+            self.assertEqual(self.requisicao('/criar-conta',dados=dados,origem=bloqueada)[0],403)
+        self.assertTrue(self.contas.primeira())
+        self.assertEqual(self.requisicao('/criar-conta',dados=dados,origem=origem)[0],303)
 
     def test_senha_e_limite(self):
         self.conta('teste@d.test',self.contas.codigo)
