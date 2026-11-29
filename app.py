@@ -793,12 +793,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(data)
     def permitido(self):
         if self.headers.get('Host') not in {f'localhost:{PORT}',f'127.0.0.1:{PORT}'}:
-            self.send_error(403); return False
+            self.acesso_recusado('Abra o sistema pelo endereço local da janela do programa.'); return False
         return True
+    def acesso_recusado(self, motivo):
+        url = f'http://127.0.0.1:{PORT}/'
+        return self.enviar(f'<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Reabrir FrotaGestor</title><main><h1>Reabra o FrotaGestor</h1><p>{esc(motivo)}</p><a href="{url}">Abrir o sistema nesta janela</a></main></html>',status=403)
+
     def end_headers(self):
         self.send_header('X-Frame-Options','DENY')
         self.send_header('X-Content-Type-Options','nosniff')
-        self.send_header('Referrer-Policy','no-referrer')
+        self.send_header('Referrer-Policy','same-origin')
         super().end_headers()
 
     def redirecionar(self, destino, cookie=None):
@@ -845,7 +849,7 @@ class Handler(BaseHTTPRequestHandler):
         if post:
             origem = self.headers.get('Origin')
             if origem and origem != 'http://'+self.headers['Host']:
-                return self.send_error(403)
+                return self.acesso_recusado('Não foi possível confirmar a origem do formulário. Abra o sistema em uma aba normal do navegador e tente novamente.')
             try:
                 n = int(self.headers.get('Content-Length','0'))
                 if not 0<n<=32000: return self.send_error(413)
@@ -856,7 +860,7 @@ class Handler(BaseHTTPRequestHandler):
             cadastro = u.path=='/criar-conta'
             if not post: return self.login(cadastro)
             if not secrets.compare_digest(dados.get('token','').encode(),contas.form_token.encode()):
-                return self.send_error(403)
+                return self.login(cadastro,'Este formulário foi atualizado. Digite a senha novamente e, no primeiro cadastro, use o código da janela atual.',dados.get('email',''))
             try:
                 token, arquivo = contas.autenticar(dados,self.client_address[0],cadastro)
             except ValueError as e:
@@ -873,7 +877,7 @@ class Handler(BaseHTTPRequestHandler):
         if sessao is None:
             return self.redirecionar('/criar-conta' if contas.primeira() else '/login')
         if post and not secrets.compare_digest(dados.get('token','').encode(),sessao['csrf'].encode()):
-            return self.send_error(403)
+            return self.acesso_recusado('Este formulário pertence a outra sessão. Abra o sistema novamente antes de salvar.')
         if post and u.path=='/sair':
             contas.sair(sessao['chave'])
             return self.redirecionar('/login','')
