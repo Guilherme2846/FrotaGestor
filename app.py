@@ -4,6 +4,8 @@ import io
 import os
 import re
 import secrets
+import socket
+import errno
 import sqlite3
 import sys
 import tempfile
@@ -325,7 +327,7 @@ for (const campo of document.querySelectorAll('input[data-placa]')) {
 </script>"""
 
 def pagina(titulo,body):
-    if PORT == 8012:
+    if DB.name == "demonstracao.sqlite":
         body = '<p><strong>Demonstração · dados fictícios</strong></p>' + body
     if 'data-placa' in body:
         body += MASCARA_PLACA
@@ -478,6 +480,8 @@ def grafico_periodo(rows, inicio, fim, indicador, papel=False):
     escala = f'faixa de {faixa} dias (data inicial)' if faixa else ('mês' if mensal else 'dia')
     partes = [f'<article><h2>{titulo} ({unidade})</h2><p>Valores por {escala} com referência disponível.</p>',
               f'<div style="overflow-x:auto"><svg viewBox="0 0 {largura_svg} 220" style="display:block;width:100%;min-width:{largura_svg}px;height:auto" role="img" aria-label="{titulo} por período">']
+    if indicador == 'gasto':
+        partes.insert(1, '<p><span style="color:#933b16;font-weight:bold">━●━</span> Evolução do gasto entre as datas com compras</p>')
     for fracao in (0, 0.5, 1):
         y = 173 - fracao*143
         partes.append(f'<path d="M 96 {y} H {largura_svg-30}" stroke="#d6dfdc"/><text x="88" y="{y+5}" text-anchor="end" fill="#314c48" font-size="13">{fmt(teto*fracao,casas)}</text>')
@@ -581,7 +585,7 @@ def documento_a4(rows, filtros, indicador, inicio, fim, gerencial=False):
     arla = sum(r['valorarla'] for r in rows)
     filtro = ' · '.join(f'{k.capitalize()} {v}' for k,v in filtros.items() if k in ('placa','modelo','posto','motorista')) or 'Toda a frota'
     for num, notas in enumerate(paginas,1):
-        origem = 'FrotaGestor · Demonstração' if PORT==8012 else 'FrotaGestor'
+        origem = 'FrotaGestor · Demonstração' if DB.name == "demonstracao.sqlite" else 'FrotaGestor'
         titulo = 'Resumo gerencial de abastecimentos' if gerencial else 'Conferência de abastecimentos'
         saida.append(f'<main><header><small>{origem} · Folha {num} de {len(paginas)}</small><h1>{titulo}</h1><p class="filtro">{inicio:%d/%m/%Y} a {fim:%d/%m/%Y} · {esc(filtro)}</p></header>')
         if num==1:
@@ -722,7 +726,7 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     copia.close()
                 tamanho = destino.stat().st_size
-                nome = 'demonstracao' if PORT==8012 else 'abastecimentos'
+                nome = 'demonstracao' if DB.name == "demonstracao.sqlite" else 'abastecimentos'
                 self.send_response(200)
                 self.send_header('Content-Type','application/octet-stream')
                 self.send_header('Content-Disposition',f'attachment; filename="{nome}-{date.today()}.sqlite"')
@@ -778,6 +782,21 @@ def carregar_demonstracao():
                         motorista=f'Motorista Demo {indice+1}', posto=f'Posto Demo {1+i%2}',
                         observacao='Lançamento fictício', parcial=(i==2), chave=f'demo-{placa_demo}-{dia}'))
 
+class ServidorLocal(ThreadingHTTPServer):
+    def server_bind(self):
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+def abrir_servidor(porta, demonstracao):
+    try:
+        return ServidorLocal(('127.0.0.1',porta),Handler)
+    except OSError as erro:
+        if not demonstracao or erro.errno not in (errno.EADDRINUSE,10048,10013):
+            raise
+        return ServidorLocal(('127.0.0.1',0),Handler)
+
 if __name__=='__main__':
     demonstracao = '--demonstracao' in sys.argv
     if demonstracao:
@@ -786,10 +805,11 @@ if __name__=='__main__':
     iniciar()
     if demonstracao:
         carregar_demonstracao()
-    with ThreadingHTTPServer(('127.0.0.1',PORT),Handler) as servidor:
+    with abrir_servidor(PORT, demonstracao) as servidor:
+        PORT = servidor.server_port
         url=f'http://127.0.0.1:{PORT}'
         if demonstracao:
-            url += '/relatorios?de=2026-11-01&ate=2026-11-30'
+            url += '/relatorios?de=2026-11-01&ate=2026-11-30&indicador=gasto'
         print('FrotaGestor em '+url,flush=True)
         if os.environ.get('FROTA_SEM_NAVEGADOR')!='1': webbrowser.open(url)
         servidor.serve_forever()
