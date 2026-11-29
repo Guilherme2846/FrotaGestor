@@ -189,16 +189,16 @@ def consultar(f, por_placa=False):
           SELECT *, SUM(CASE WHEN km<maior_anterior THEN 1 ELSE 0 END) OVER (
             PARTITION BY placa,serie ORDER BY data,ordem_dia,id ROWS UNBOUNDED PRECEDING) AS falhas FROM verificadas
         ), acumulados AS (
-          SELECT id, placa, data, ordem_dia, km, parcial, serie, falhas, SUM(diesel) OVER ordem AS total,
-            SUM(valor) OVER ordem AS custo FROM segmentos WHERE diesel>0 AND (maior_anterior IS NULL OR km>=maior_anterior)
+          SELECT id, placa, data, ordem_dia, km, diesel, parcial, serie, falhas, SUM(diesel) OVER ordem AS total,
+            SUM(valor) OVER ordem AS custo, SUM(valorarla) OVER ordem AS custo_arla FROM segmentos WHERE (maior_anterior IS NULL OR km>=maior_anterior)
           WINDOW ordem AS (PARTITION BY placa,serie,falhas ORDER BY data,ordem_dia,id ROWS UNBOUNDED PRECEDING)
         ), leituras AS (
-          SELECT id, serie, falhas, custo-LAG(custo) OVER ordem AS custo_intervalo, km-LAG(km) OVER ordem AS delta, total-LAG(total) OVER ordem AS litros_intervalo
-          FROM acumulados WHERE parcial=0 WINDOW ordem AS (PARTITION BY placa,serie,falhas ORDER BY data,ordem_dia,id)
+          SELECT id, serie, falhas, custo_arla-LAG(custo_arla) OVER ordem AS arla_intervalo, custo-LAG(custo) OVER ordem AS custo_intervalo, km-LAG(km) OVER ordem AS delta, total-LAG(total) OVER ordem AS litros_intervalo
+          FROM acumulados WHERE diesel>0 AND parcial=0 WINDOW ordem AS (PARTITION BY placa,serie,falhas ORDER BY data,ordem_dia,id)
         ), anteriores AS (
           SELECT id, LAG(delta*10.0/litros_intervalo) OVER (PARTITION BY n.placa,serie,falhas ORDER BY n.data,n.km,id) AS media_anterior
           FROM leituras JOIN notas n USING(id) WHERE delta>0
-        ) SELECT notas.*, CASE WHEN delta>0 THEN delta END AS distancia, litros_intervalo, custo_intervalo, media_anterior
+        ) SELECT notas.*, CASE WHEN delta>0 THEN delta END AS distancia, litros_intervalo, custo_intervalo, arla_intervalo, media_anterior
           FROM notas LEFT JOIN leituras USING(id) LEFT JOIN anteriores USING(id) """
         + (' WHERE '+' AND '.join(where) if where else '')+' ORDER BY '+ordem,args).fetchall()
 
@@ -412,12 +412,15 @@ def relatorio(f,rows):
         view+='<tr>'+''.join('<td>'+esc(valores[i] or '—')+'</td>' for i in idx)+'<td><details><summary>Ver nota</summary>'+''.join(f'<p>{COLUNAS[i]}: {esc(valores[i] or "—")}</p>' for i in [2,4,9,11,13])+f'</details><a href="/editar/{r["id"]}">Editar</a></td></tr>'
     return pagina('Abastecimentos',view+'</tbody></table></div><p class="rodape">A média usa a distância entre dois tanques completos e todo o diesel abastecido nesse intervalo. O período considera a data em que o tanque foi completado. O resumo usa a distância total dividida pelos litros dos intervalos válidos.</p>')
 INDICADORES = {'consumo': ('Consumo médio', 'km/L', 3),
+               'arla': ('Preço médio do ARLA', 'R$/L', 2),
+               'conjunto': ('Custo de diesel + ARLA', 'R$/km', 3),
                'preco': ('Preço médio do diesel', 'R$/L', 2),
                'gasto': ('Gasto com diesel e ARLA', 'R$', 2)}
 
-def preco_diesel(notas):
-    litros = sum(r['diesel'] for r in notas)
-    return sum(r['valor'] for r in notas)*10/litros if litros else None
+def preco_produto(notas, produto='diesel'):
+    coluna_valor = 'valor' if produto=='diesel' else 'valorarla'
+    litros = sum(r[produto] for r in notas)
+    return sum(r[coluna_valor] for r in notas)*10/litros if litros else None
 
 def grafico_periodo(rows, inicio, fim, indicador, papel=False):
     titulo, unidade, casas = INDICADORES[indicador]
@@ -436,8 +439,12 @@ def grafico_periodo(rows, inicio, fim, indicador, papel=False):
         dia = date.fromisoformat(chave+'-01' if mensal and not faixa else chave)
         if indicador == 'consumo':
             valor = media_diesel(notas)
+        elif indicador == 'conjunto':
+            valor = cobertura(notas)[3]
+        elif indicador == 'arla':
+            valor = preco_produto(notas,'arla')
         elif indicador == 'preco':
-            valor = preco_diesel(notas)
+            valor = preco_produto(notas)
         else:
             valor = sum(r['valor']+r['valorarla'] for r in notas)/100
         if valor is not None:
@@ -489,7 +496,8 @@ def cobertura(rows):
     validos = [r for r in rows if r['distancia']]
     km = sum(r['distancia'] for r in validos)/100
     custo = sum(r['custo_intervalo'] for r in validos)/100
-    return len(validos), km, custo/km if km else None
+    arla = sum(r['arla_intervalo'] for r in validos)/100
+    return len(validos), km, custo/km if km else None, (custo+arla)/km if km else None
 
 def conferir_media(r):
     detalhes = [f'Motorista na nota: {esc(r["motorista"] or "não informado")}. Documento: {esc(r["documento"] or "não informado")}.']
@@ -560,16 +568,16 @@ def documento_a4(rows, filtros, indicador, inicio, fim, gerencial=False):
         titulo = 'Resumo gerencial de abastecimentos' if gerencial else 'Conferência de abastecimentos'
         saida.append(f'<main><header><small>{origem} · Folha {num} de {len(paginas)}</small><h1>{titulo}</h1><p class="filtro">{inicio:%d/%m/%Y} a {fim:%d/%m/%Y} · {esc(filtro)}</p></header>')
         if num==1:
-            quantidade, km, por_km = cobertura(rows)
-            saida.append(f'<div class="numeros"><b>Diesel e ARLA R$ {fmt((diesel+arla)/100)}</b> · Diesel R$ {fmt(diesel/100)} · ARLA R$ {fmt(arla/100)}<br>Média {fmt(media_diesel(rows),3)} km/L · Diesel {fmt(preco_diesel(rows))} R$/L · {len(rows)} lançamentos<br>{quantidade} intervalos válidos · {fmt(km)} km · Diesel {fmt(por_km,3)} R$/km</div>')
+            quantidade, km, por_km, conjunto = cobertura(rows)
+            saida.append(f'<div class="numeros"><b>Diesel e ARLA R$ {fmt((diesel+arla)/100)}</b> · Diesel R$ {fmt(diesel/100)} · ARLA R$ {fmt(arla/100)}<br>Média {fmt(media_diesel(rows),3)} km/L · Diesel {fmt(preco_produto(rows))} R$/L · ARLA {fmt(preco_produto(rows,"arla"))} R$/L · {len(rows)} lançamentos<br>{quantidade} intervalos válidos · {fmt(km)} km · Diesel {fmt(por_km,3)} R$/km · Diesel + ARLA {fmt(conjunto,3)} R$/km</div>')
             saida.append(grafico_periodo(rows,inicio,fim,indicador,papel=True))
         if gerencial:
-            saida.append('<h2>Fechamento por veículo</h2><table><thead><tr><th>Placa</th><th>Intervalos</th><th>Km válidos</th><th>km/L</th><th>Diesel R$/km</th><th>Diesel + ARLA (R$)</th></tr></thead><tbody>')
+            saida.append('<h2>Fechamento por veículo</h2><table><thead><tr><th>Placa</th><th>Intervalos</th><th>Km válidos</th><th>km/L</th><th>Diesel R$/km</th><th>Diesel + ARLA R$/km</th><th>Diesel + ARLA (R$)</th></tr></thead><tbody>')
             for placa in notas:
                 grupo = veiculos[placa]
-                n, km, custo = cobertura(grupo)
+                n, km, custo, conjunto = cobertura(grupo)
                 gasto = sum(r['valor']+r['valorarla'] for r in grupo)/100
-                saida.append(f'<tr><td>{esc(placa[:3])}-{esc(placa[3:])}</td><td>{n}</td><td>{fmt(km)}</td><td>{fmt(media_diesel(grupo),3)}</td><td>{fmt(custo,3)}</td><td>{fmt(gasto)}</td></tr>')
+                saida.append(f'<tr><td>{esc(placa[:3])}-{esc(placa[3:])}</td><td>{n}</td><td>{fmt(km)}</td><td>{fmt(media_diesel(grupo),3)}</td><td>{fmt(custo,3)}</td><td>{fmt(conjunto,3)}</td><td>{fmt(gasto)}</td></tr>')
             saida.append('</tbody></table><footer>Consumo e custo por km consideram os intervalos válidos encerrados no período. Compras são somadas pela data da nota.</footer></main>')
             continue
         saida.append('<h2>Abastecimentos do período</h2>')
@@ -617,16 +625,17 @@ def painel_mensal(f, mes, papel=False):
     por_placa = {}
     for r in rows:
         por_placa.setdefault(r['placa'], []).append(r)
-    preco = preco_diesel(rows)
+    preco = preco_produto(rows)
+    preco_arla = preco_produto(rows,'arla')
     cards = [('Preço médio do diesel', fmt(preco)+' R$/L' if preco is not None else 'Sem diesel'), ('Diesel + ARLA', 'R$ '+fmt((diesel+arla)/100)),
-             ('Diesel', 'R$ '+fmt(diesel/100)), ('ARLA', 'R$ '+fmt(arla/100)),
+             ('Preço médio do ARLA', fmt(preco_arla)+' R$/L' if preco_arla is not None else 'Sem ARLA'), ('Diesel', 'R$ '+fmt(diesel/100)), ('ARLA', 'R$ '+fmt(arla/100)),
              ('Média da frota filtrada', fmt(media,3)+' km/L' if media else 'Sem referência')]
     html.append('<div class="cards">')
     for titulo, valor in cards:
         html.append(f'<section><small>{titulo}</small><strong>{valor}</strong></section>')
     html.append('</div>')
-    n, km, custo = cobertura(rows)
-    html.append(f'<p>{len(por_placa)} veículo(s) · {n} intervalos válidos · {fmt(km)} km com referência · Diesel {fmt(custo,3)} R$/km</p>')
+    n, km, custo, conjunto = cobertura(rows)
+    html.append(f'<p>{len(por_placa)} veículo(s) · {n} intervalos válidos · {fmt(km)} km com referência · Diesel {fmt(custo,3)} R$/km · Diesel + ARLA {fmt(conjunto,3)} R$/km</p>')
     html.append(grafico_periodo(rows, inicio, fim, indicador))
     html.append('<h2>Consumo por placa</h2>'
                 '<p>A média considera os intervalos encerrados no período entre dois tanques completos, incluindo os litros dos parciais. Clique na placa para conferir as notas.</p>')
@@ -651,7 +660,7 @@ def painel_mensal(f, mes, papel=False):
     for r in rows:
         postos.setdefault(r['posto'] or 'Sem posto informado', []).append(r)
     for posto, notas in sorted(postos.items()):
-        html.append(f'<tr><td>{esc(posto)}</td><td>{len(notas)}</td><td>{fmt(sum(r["diesel"] for r in notas)/1000,3)}</td><td>{fmt(sum(r["valor"] for r in notas)/100)}</td><td>{fmt(preco_diesel(notas),3)}</td></tr>')
+        html.append(f'<tr><td>{esc(posto)}</td><td>{len(notas)}</td><td>{fmt(sum(r["diesel"] for r in notas)/1000,3)}</td><td>{fmt(sum(r["valor"] for r in notas)/100)}</td><td>{fmt(preco_produto(notas),3)}</td></tr>')
     html.append(f'</tbody></table></div><p><a href="/csv?origem=relatorio&amp;{esc(urlencode(filtros))}">Baixar notas do período (CSV)</a></p>')
     html.append('<h2>Abastecimentos um por um</h2><div class="tabela">'+tabela_lancamentos(rows)+'</div><p>'+NOTA_VARIACAO+'</p>')
     return pagina('Relatório de abastecimentos', ''.join(html))
