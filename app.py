@@ -10,6 +10,8 @@ import sqlite3
 import sys
 import tempfile
 import webbrowser
+from contas import Contas
+from contextvars import ContextVar
 from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -19,12 +21,14 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 DB = ROOT / "dados" / "abastecimentos.sqlite"
-TOKEN = secrets.token_urlsafe(32)
+base_ativa = ContextVar('base_ativa', default=None)
+usuario_ativo = ContextVar('usuario_ativo', default=None)
 PORT = 8011
 @contextmanager
 def banco():
-    DB.parent.mkdir(exist_ok=True)
-    con = sqlite3.connect(DB)
+    arquivo = base_ativa.get() or DB
+    arquivo.parent.mkdir(exist_ok=True)
+    con = sqlite3.connect(arquivo)
     con.row_factory = sqlite3.Row
     try:
         with con:
@@ -304,7 +308,7 @@ def tela_cadastros(tipo, f, erro=''):
     bloco=f'<h1>Cadastros</h1><nav class="abas">{tabs}</nav><h2>{titulo}</h2>'
     bloco+=f'<form class="nota" action="{url}" method="post"><h3>{"Editar cadastro" if f.get("id") else "Novo cadastro"}</h3>'
     if erro: bloco+=f'<p role="alert">{esc(erro)}</p>'
-    bloco+=f'<input type="hidden" name="token" value="{TOKEN}"><input type="hidden" name="id" value="{esc(f.get("id",""))}"><div class="grade">'
+    bloco+=f'<input type="hidden" name="token" value="{usuario_ativo.get()["csrf"]}"><input type="hidden" name="id" value="{esc(f.get("id",""))}"><div class="grade">'
     campos=[('nome',ident),('detalhe',detalhe),*EXTRAS[tipo],('observacao','Observação')]
     atributos={'nome':'required','potencia':'type="number" min="1" max="99999" step="1"',
                'tracao':'list="tracoes" placeholder="Ex.: 6x2"','telefone_posto':'type="tel"'}
@@ -360,7 +364,7 @@ def pagina(titulo,body):
         body = '<p class="ambiente"><strong>Demonstração</strong> · Dados fictícios</p>' + body
     if 'data-placa' in body:
         body += MASCARA_PLACA
-    return f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{titulo} · FrotaGestor</title><link rel="stylesheet" href="/estilo.css"><header><div><a href="/"><b>FrotaGestor</b></a><nav class="menu"><a href="/">Abastecimentos</a><a href="/relatorios">Relatórios</a><a href="/cadastros">Cadastros</a><a href="/backup">Baixar backup</a></nav></div></header><main>{body}</main></html>'''
+    return f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{titulo} · FrotaGestor</title><link rel="stylesheet" href="/estilo.css"><header><div><a href="/"><b>FrotaGestor</b></a><nav class="menu"><a href="/">Abastecimentos</a><a href="/relatorios">Relatórios</a><a href="/cadastros">Cadastros</a><a href="/backup">Baixar backup</a><form method="post" action="/sair"><input type="hidden" name="token" value="{usuario_ativo.get()["csrf"]}"><button>Sair · {esc(usuario_ativo.get()["email"])}</button></form></nav></div></header><main>{body}</main></html>'''
 def destino_relatorio(consulta):
     filtros = {k:v[-1] for k,v in parse_qs(consulta).items()
                if k in ('de','ate','placa','modelo','posto','motorista','indicador')}
@@ -401,7 +405,7 @@ def formulario(f=None,erro='',nota_id=None):
         dados_km = ''.join(f'<option value="{esc(r["placa"])}" data-leitura="{fmt(r["km"]/100)} km em {date.fromisoformat(r["data"]):%d/%m/%Y}"></option>' for r in leituras)
     retorno = f.get('consulta_relatorio','')
     return pagina(titulo,f'''<a href="{esc(destino_relatorio(retorno))}">← Voltar ao relatório</a><h1>{titulo}</h1>
-    <form method="post" action="{acao}" class="nota"><input type="hidden" name="token" value="{TOKEN}"><input type="hidden" name="chave" value="{esc(f.get('chave',secrets.token_hex(16)))}">
+    <form method="post" action="{acao}" class="nota"><input type="hidden" name="token" value="{usuario_ativo.get()["csrf"]}"><input type="hidden" name="chave" value="{esc(f.get('chave',secrets.token_hex(16)))}">
     <input type="hidden" name="consulta_relatorio" value="{esc(retorno)}"><input type="hidden" name="versao" value="{esc(f.get('versao',''))}">
     {resumo_erro}<p>Enter avança nos campos. Sem ARLA, pressione Enter em ARLA (L) vazio para salvar. Com ARLA, salve com Enter no valor total do ARLA.</p><h2>Veículo e nota</h2><div class="grade">'''
     +campo('data','Data','type=date required')+campo('placa','Placa','list=placas required data-placa placeholder="ABC-1234"')+campo('km','Hodômetro (km)','required inputmode=decimal')
@@ -791,9 +795,98 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Host') not in {f'localhost:{PORT}',f'127.0.0.1:{PORT}'}:
             self.send_error(403); return False
         return True
+    def end_headers(self):
+        self.send_header('X-Frame-Options','DENY')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Referrer-Policy','no-referrer')
+        super().end_headers()
+
+    def redirecionar(self, destino, cookie=None):
+        self.send_response(303)
+        self.send_header('Location',destino)
+        self.send_header('Cache-Control','no-store')
+        if cookie is not None:
+            self.send_header('Set-Cookie',f'{self.cookie_nome}={cookie}; Path=/; HttpOnly; SameSite=Strict'+('' if cookie else '; Max-Age=0'))
+        self.end_headers()
+
+    def login(self, cadastro, erro='', email=''):
+        titulo = 'Criar conta' if cadastro else 'Entrar'
+        acao = '/criar-conta' if cadastro else '/login'
+        primeira = self.server.contas.primeira()
+        extra = ''
+        if cadastro:
+            extra = '<label>Confirme a senha<input type="password" name="confirmacao" autocomplete="new-password" required></label>'
+            if primeira:
+                extra += '<label>Código da primeira conta (janela do programa)<input name="codigo" required></label>'
+        senha = 'Nova senha (15 ou mais caracteres)' if cadastro else 'Senha'
+        outra = '<a href="/login">Já tenho conta</a>' if cadastro else '<a href="/criar-conta">Criar minha conta</a>'
+        mensagem = f'<p role="alert">{esc(erro)}</p>' if erro else ''
+        ambiente = 'FrotaGestor · Demonstração' if self.server.contas.demo else 'FrotaGestor'
+        return self.enviar(f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{titulo} · FrotaGestor</title><link rel="stylesheet" href="/estilo.css"><main><p>{ambiente}</p><h1>{titulo}</h1>
+            <form class="nota" method="post" action="{acao}">{mensagem}<input type="hidden" name="token" value="{self.server.contas.form_token}">
+            <label>E-mail<input type="email" name="email" value="{esc(email)}" autocomplete="username" required maxlength="254"></label>
+            <label>{senha}<input type="password" name="senha" autocomplete="{'new-password' if cadastro else 'current-password'}" maxlength="256" {'minlength="15"' if cadastro else ''} required></label>{extra}
+            <button>{titulo}</button></form><p>{outra}</p></main></html>''',status=422 if erro else 200)
+
     def do_GET(self):
+        self.despachar(False)
+
+    def do_POST(self):
+        self.despachar(True)
+
+    def despachar(self, post):
         if not self.permitido(): return
-        u=urlsplit(self.path)
+        u = urlsplit(self.path)
+        contas = self.server.contas
+        self.cookie_nome = f'fg_{PORT}'
+        if not post and u.path=='/estilo.css':
+            return self.enviar((ROOT/'estilo.css').read_text(encoding='utf8'),'text/css')
+        dados = {}
+        if post:
+            origem = self.headers.get('Origin')
+            if origem and origem != 'http://'+self.headers['Host']:
+                return self.send_error(403)
+            try:
+                n = int(self.headers.get('Content-Length','0'))
+                if not 0<n<=32000: return self.send_error(413)
+                dados = {k:v[-1] for k,v in parse_qs(self.rfile.read(n).decode(),keep_blank_values=True,max_num_fields=100).items()}
+            except (ValueError,UnicodeError):
+                return self.send_error(400)
+        if u.path in ('/login','/criar-conta'):
+            cadastro = u.path=='/criar-conta'
+            if not post: return self.login(cadastro)
+            if not secrets.compare_digest(dados.get('token','').encode(),contas.form_token.encode()):
+                return self.send_error(403)
+            try:
+                token, arquivo = contas.autenticar(dados,self.client_address[0],cadastro)
+            except ValueError as e:
+                return self.login(cadastro,str(e),dados.get('email',''))
+            contexto = base_ativa.set(arquivo)
+            try:
+                iniciar()
+                if contas.demo and cadastro:
+                    carregar_demonstracao()
+            finally:
+                base_ativa.reset(contexto)
+            return self.redirecionar('/',token)
+        sessao = contas.sessao(self.headers.get('Cookie',''),self.cookie_nome)
+        if sessao is None:
+            return self.redirecionar('/criar-conta' if contas.primeira() else '/login')
+        if post and not secrets.compare_digest(dados.get('token','').encode(),sessao['csrf'].encode()):
+            return self.send_error(403)
+        if post and u.path=='/sair':
+            contas.sair(sessao['chave'])
+            return self.redirecionar('/login','')
+        contexto = base_ativa.set(contas.legado.parent/sessao['base'])
+        identidade = usuario_ativo.set(sessao)
+        try:
+            if post: return self.gravar_pagina(dados)
+            return self.ler_pagina(u)
+        finally:
+            base_ativa.reset(contexto)
+            usuario_ativo.reset(identidade)
+
+    def ler_pagina(self,u):
         tipo=u.path.removeprefix('/cadastros/')
         if u.path=='/cadastros' or (u.path.startswith('/cadastros/') and tipo in TIPOS):
             return self.enviar(tela_cadastros(tipo if tipo in TIPOS else 'placa',{'id':parse_qs(u.query).get('id',[''])[0]}))
@@ -843,17 +936,12 @@ class Handler(BaseHTTPRequestHandler):
         out=io.StringIO(); writer=csv.writer(out,delimiter=';'); writer.writerow(COLUNAS)
         for r in rows: writer.writerow(["'"+v if v.lstrip().startswith(('=','+','-','@')) else v for v in linha(r)])
         self.enviar('\ufeff'+out.getvalue(),'text/csv; charset=utf-8')
-    def do_POST(self):
-        if not self.permitido(): return
+    def gravar_pagina(self,f):
         tipo=self.path.removeprefix('/cadastros/')
         cadastro=self.path.startswith('/cadastros/') and tipo in TIPOS
         editar = re.fullmatch(r'/editar/([1-9][0-9]{0,17})', self.path)
         nota_id = int(editar[1]) if editar else None
         if self.path!='/salvar' and not cadastro and not editar: return self.send_error(404)
-        n=int(self.headers.get('Content-Length','0'))
-        if not 0<n<=32000: return self.send_error(413)
-        f={k:v[-1] for k,v in parse_qs(self.rfile.read(n).decode(),keep_blank_values=True).items()}
-        if not secrets.compare_digest(f.get('token',''),TOKEN): return self.send_error(403)
         try:
             if cadastro: salvar_cadastro(tipo,f)
             else: gravar(f, nota_id)
@@ -901,10 +989,10 @@ if __name__=='__main__':
     if demonstracao:
         DB = ROOT / 'dados' / 'demonstracao.sqlite'
         PORT = 8012
-    iniciar()
-    if demonstracao:
-        carregar_demonstracao()
     with abrir_servidor(PORT, demonstracao) as servidor:
+        servidor.contas = Contas(DB,demonstracao)
+        if servidor.contas.primeira():
+            print('Código para configurar a primeira conta: '+servidor.contas.codigo,flush=True)
         PORT = servidor.server_port
         url=f'http://127.0.0.1:{PORT}'
         if demonstracao:
