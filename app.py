@@ -403,7 +403,7 @@ def formulario(f=None,erro='',nota_id=None):
     return pagina(titulo,f'''<a href="{esc(destino_relatorio(retorno))}">← Voltar ao relatório</a><h1>{titulo}</h1>
     <form method="post" action="{acao}" class="nota"><input type="hidden" name="token" value="{TOKEN}"><input type="hidden" name="chave" value="{esc(f.get('chave',secrets.token_hex(16)))}">
     <input type="hidden" name="consulta_relatorio" value="{esc(retorno)}"><input type="hidden" name="versao" value="{esc(f.get('versao',''))}">
-    {resumo_erro}<h2>Veículo e nota</h2><div class="grade">'''
+    {resumo_erro}<p>Enter avança nos campos. Sem ARLA, pressione Enter em ARLA (L) vazio para salvar. Com ARLA, salve com Enter no valor total do ARLA.</p><h2>Veículo e nota</h2><div class="grade">'''
     +campo('data','Data','type=date required')+campo('placa','Placa','list=placas required data-placa placeholder="ABC-1234"')+campo('km','Hodômetro (km)','required inputmode=decimal')
     +campo('modelo','Modelo','list=modelos')+campo('motorista','Motorista','list=motoristas')+campo('posto','Posto','list=postos')+'</div>'
     +''.join(f'<datalist id="{k}s">{lista(k)}</datalist>' for k in ['placa','modelo','motorista','posto'])
@@ -413,6 +413,51 @@ def formulario(f=None,erro='',nota_id=None):
     +f'<input type="hidden" name="motorista_manual" value="{int(f.get("motorista_manual")=="1")}">'
     +r'''<script>
     const formNota = document.querySelector('form.nota');
+    const ordemNota = ['data','placa','km','modelo','motorista','posto','documento','diesel','valor','arla','valorarla'];
+    let selecaoLista = null;
+    let confirmarLista = null;
+    function avancarNota(campo) {
+        if (!campo.reportValidity()) return;
+        const proximos = ordemNota.slice(ordemNota.indexOf(campo.name) + 1);
+        const proximo = proximos.find(nome => {
+            if (nome === 'documento') return false;
+            if (['modelo','motorista'].includes(nome) && formNota.elements[nome].value.trim()) return false;
+            if (nome === 'valorarla' && !formNota.elements.arla.value.trim() && !formNota.elements.valorarla.value.trim()) return false;
+            return true;
+        });
+        if (!proximo) {
+            formNota.requestSubmit();
+            return;
+        }
+        const destino = formNota.elements[proximo];
+        destino.focus();
+        if (destino.type === 'text') destino.select();
+    }
+    formNota.addEventListener('focusout', () => { selecaoLista = null; confirmarLista = null; });
+    formNota.addEventListener('keydown', evento => {
+        const campo = evento.target;
+        if (!ordemNota.includes(campo.name) || evento.isComposing || evento.keyCode === 229) return;
+        if (campo.list && ['ArrowUp','ArrowDown'].includes(evento.key)) selecaoLista = campo;
+        if (evento.key === 'Escape') selecaoLista = null;
+        if (evento.key !== 'Enter' || evento.altKey || evento.ctrlKey || evento.metaKey || evento.shiftKey) return;
+        if (evento.repeat) { evento.preventDefault(); return; }
+        if (selecaoLista === campo) {
+            confirmarLista = campo;
+            return;
+        }
+        evento.preventDefault();
+        avancarNota(campo);
+    });
+    formNota.addEventListener('submit', evento => {
+        if (confirmarLista) evento.preventDefault();
+    });
+    formNota.addEventListener('keyup', evento => {
+        if (evento.key === 'Enter' && confirmarLista === evento.target) {
+            confirmarLista = null;
+            selecaoLista = null;
+            avancarNota(evento.target);
+        }
+    });
     const placaNota = formNota.elements.placa;
     const motoristaNota = formNota.elements.motorista;
     const veiculos = new Map(Array.from(placaNota.list.options, o => [o.value.replace('-', ''), o.dataset]));
