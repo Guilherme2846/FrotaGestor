@@ -1,27 +1,98 @@
-# FrotaGestor
+# FrotaGestor · Abastecimentos
 
-Sistema web do Trabalho de Graduação em Análise e Desenvolvimento de Sistemas. O primeiro fluxo de uso acompanha abastecimentos por placa, com consulta do consumo e dos gastos de diesel e ARLA por período. A base do projeto inclui os cadastros de veículos, motoristas, operações e fornecedores, além dos módulos anteriores de manutenção, pagamentos e fretes.
+Aplicação local em Python 3.10+ e SQLite; o módulo de backup do GitHub requer a biblioteca `cryptography`. No Windows, extraia o ZIP e dê dois cliques em **`00_INSTALAR_E_ABRIR.cmd`**. O instalador aproveita Python já existente ou instala a versão oficial 3.13.17 se não houver Python compatível; prepara um ambiente isolado na pasta `.frotagestor_venv/`. Quando estiver pronto, inicia o sistema em http://127.0.0.1:8011 e cria um atalho na Área de Trabalho (quando possível). O primeiro preparo requer internet. Nas próximas vezes, abra **`Abrir_FrotaGestor.cmd`** ou o atalho. Mantenha a janela do programa aberta; Ctrl+C encerra.
 
-## Executar no Windows com XAMPP
+Cadastre uma nota com diesel, ARLA ou ambos. Informe litros com até três casas decimais, km e valores com até duas. Use vírgula decimal. O relatório permite filtrar por placa, modelo ou período, imprimir e exportar o resultado completo para CSV.
 
-1. Clone o repositório e abra a pasta no terminal. Use PHP 8.1 ou superior com PDO MySQL e MariaDB 10.4 ou superior (ou MySQL 8).
-2. Inicie o MySQL no XAMPP. Em uma instalação nova, crie um banco vazio chamado `frotagestor` com codificação `utf8mb4` e importe `database/schema.sql` pelo phpMyAdmin.
-3. A configuração local usa `127.0.0.1` e porta `3307`. Se a sua instalação usa outra porta ou credenciais, copie `config/local.exemplo.php` para `config/local.php` e ajuste os valores. Também é possível configurar as variáveis `FROTA_DB_HOST`, `FROTA_DB_PORT`, `FROTA_DB_NAME`, `FROTA_DB_USER` e `FROTA_DB_PASSWORD`.
-4. Para criar o primeiro acesso, rode `C:\xampp\php\php.exe bin/criar-admin.php seu-email@exemplo.com`. O comando gera uma senha individual e a mostra uma vez no terminal.
-5. Na pasta do projeto, execute `C:\xampp\php\php.exe -S 127.0.0.1:8000`. Abra [o sistema local](http://127.0.0.1:8000) e entre com o e-mail cadastrado.
+A média em km/L utiliza os intervalos entre tanques completos da mesma placa. Os parciais entram nos litros e no custo do próximo fechamento. O botão Conferir média mostra as leituras e os litros considerados. Em caso de nota perdida ou troca de hodômetro, marque Reiniciar referência no lançamento correspondente. Uma leitura descendente em registros antigos interrompe a sequência válida.
 
-**Banco de uma versão anterior.** Faça um backup e aplique somente `database/migrations/001_abastecimentos.sql`, uma vez. O esquema completo destina-se a banco vazio. As contas existentes continuam válidas.
+Nos relatórios, filtre por datas, placa, modelo, posto e motorista. Os filtros de posto e motorista identificam a nota que encerra o intervalo. Use Resumo gerencial A4 para o fechamento por placa e Conferência A4 para as notas. O resumo mostra dois custos por km: diesel e diesel + ARLA. Ambos usam os gastos dos intervalos válidos, incluindo compras parciais e, no indicador conjunto, compras avulsas de ARLA.
 
-## Usar o relatório
+## Login e dados de cada conta
 
-Cadastre o veículo em **Veículos**. No painel, abra **Consultar abastecimentos** e use **Novo abastecimento** para registrar data, veículo, hodômetro, litros e valor total do diesel. Use vírgula decimal, por exemplo `300,125` litros ou `105.230,5` km. Quando houver ARLA no mesmo lançamento, informe os respectivos litros e valor.
+Na primeira abertura, copie o código exibido na janela do programa e escolha **Criar conta**. Use seu e-mail e uma senha exclusiva com pelo menos 15 caracteres. A primeira conta assume a base que já existia nessa instalação. Contas seguintes têm bancos separados; na demonstração, cada uma recebe dados de exemplo. O cadastro usa o e-mail como identificador local, sem envio de mensagens ou verificação de e-mail.
 
-O histórico abre com toda a frota. Selecione a placa e as datas e clique em **Consultar**. Os cartões, o CSV e a versão de impressão abrangem todos os registros do filtro. A tela lista 30 por página. Em **Detalhes** aparecem posto, motorista, preço por litro, observação e opções de edição.
+O login protege as telas, alterações, relatórios, CSV e backup. A sessão expira após 30 minutos sem requisições ou 12 horas de uso. **Sair** encerra o acesso naquele navegador. O aplicativo continua escutando apenas em 127.0.0.1.
 
-O sistema calcula a distância a partir do abastecimento anterior da placa, inclusive quando ele está fora do período consultado. Um lançamento sem referência inicial entra no gasto e no volume. A média ponderada divide a soma das distâncias válidas pelos litros de diesel desses mesmos lançamentos. Uma alteração retroativa recalcula o histórico do veículo.
+**Baixar backup** exporta apenas as notas e cadastros da conta conectada. Para guardar a instalação completa, feche todas as instâncias e copie a pasta dados inteira para um local privado. Essa pasta contém os arquivos de identidade e as bases individuais; mantenha-os juntos ao mudar de computador. O banco de frota e os backups não são criptografados. A proteção contra acesso direto aos arquivos depende da conta do Windows e das permissões da pasta.
 
-## Histórico da planilha
+Abra Abrir_Demonstracao.cmd para experimentar na aba que o atalho abrir. A demonstração tem contas e bases próprias.
 
-A aba de origem é `abastecimentos`. Os campos a conferir na importação são data, placa, tipo de produto, quantidade, preço total, posto, km lido, giro de tacógrafo e km corrigido. As outras abas de consulta podem repetir os mesmos registros. O volume mantém três casas e o valor monetário mantém duas.
+## Primeira utilização
 
-A migração do histórico fica para a próxima etapa. Antes de confirmar um lote, será preciso validar o pareamento de linhas de diesel e ARLA, os abastecimentos parciais ou artificiais, a correção de hodômetros e possíveis duplicatas. A conferência deve comparar contagem de linhas por produto, volume e gasto por placa em um período conhecido. As planilhas, os backups e a configuração local ficam fora do Git.
+Extraia o ZIP em uma pasta permanente. Abra Abrir_FrotaGestor.cmd para usar a base real ou Abrir_Demonstracao.cmd para experimentar. Na primeira abertura, a base real começa vazia. No primeiro lançamento de uma placa, o tanque completo inicia a referência de consumo. Um parcial registra a compra e aguarda o próximo fechamento.
+
+Para atualizar uma instalação existente, faça o backup no menu, feche a janela do sistema e copie os arquivos desta versão para a pasta da instalação. Os bancos ficam em dados/. A pasta em que você abre o programa determina qual base ele utiliza.
+
+## Sincronização manual criptografada pelo GitHub (opcional)
+
+**O sistema continua totalmente local.** A sincronização copia apenas o banco SQLite de
+abastecimentos e cadastros da conta conectada para um repositório privado do GitHub,
+criptografado com AES-256-GCM. O login e a senha são mantidos localmente em `dados/contas.sqlite`.
+
+### Primeira instalação
+
+1. Feche o FrotaGestor e faça uma cópia de toda a pasta do programa, **inclusive `dados/`**.
+2. Extraia o pacote na pasta onde quer manter o sistema. Execute **`00_INSTALAR_E_ABRIR.cmd`** (com internet na primeira vez). Ele prepara os requisitos sem precisar de XAMPP.
+3. Faça login e clique em **Sincronização GitHub** no menu.
+4. Informe `Guilherme2846/FrotaGestor-Backups` (repositório **privado**), o token fine-grained
+   com permissão `Contents: Read and write` **somente nesse repositório**, e um nome para o PC,
+   por exemplo `Trabalho`.
+5. Clique em **Gerar chave nova** e copie a chave de 64 caracteres para um local seguro. **Sem
+   essa chave você não conseguirá recuperar os backups já enviados.** Salve a configuração.
+6. Clique em **Enviar backup para GitHub**. O banco vai criptografado; não vai sua senha de login.
+
+### No outro computador
+
+1. Extraia esta mesma versão e execute **`00_INSTALAR_E_ABRIR.cmd`**. A biblioteca `cryptography` será instalada automaticamente, se necessário.
+2. Crie sua conta *local* no FrotaGestor usando **o mesmo e-mail** da conta do primeiro PC.
+   A senha pode ser diferente, porque as contas de login não são sincronizadas.
+3. Em **Sincronização GitHub**, configure o mesmo repositório, o token e **a mesma chave
+   de criptografia**, mas coloque o nome do segundo computador como `Casa`.
+4. Clique em **Restaurar backup selecionado**, marque a confirmação e restaure o mais recente.
+   Isso **substitui** os dados dessa conta naquele computador, sem misturar lançamentos.
+5. Depois de registrar dados em casa, clique em **Enviar backup**. Ao chegar ao trabalho,
+   clique em **Restaurar backup** antes de registrar novos dados e enviar outra cópia.
+
+### Cuidados essenciais
+
+- **Não envie** o token nem a chave em chats ou ao repositório público do código.
+- As configurações privadas ficam em `github_backup.local.json`, excluído por `.gitignore`.
+- O aplicativo recusa enviar quando existe versão remota que este PC ainda não recuperou.
+  Se houver lançamentos não enviados nos dois PCs, **não restaure antes de baixar um backup
+  local** pela opção *Baixar backup*. A sincronização não faz mesclagem automática.
+- Antes de substituir o banco local na restauração, uma cópia é salva em
+  `dados/backup-antes-restaurar/` (essa cópia é SQLite local sem criptografia).
+- O GitHub mantém o histórico de alterações desse arquivo, e a tela permite selecionar
+  versões recentes. Restaurar uma antiga não autoriza sobrescrever a última no GitHub.
+- O banco de usuários (`dados/contas.sqlite`) **não** vai para o GitHub. Para preservar as
+  contas de login e outros bancos locais, copie `dados/` separadamente quando necessário.
+- O módulo limita cada backup criptografado a 25 MB. Para bancos maiores, use outro método.
+- Se o token expirar, gere outro token com a mesma permissão e atualize-o na tela.
+- Acesso ao GitHub requer internet; o restante do FrotaGestor funciona sem conexão.
+- Se quiser executar os testes, use `.frotagestor_venv\Scripts\python.exe -m unittest -q test_contas test_github_sync` com o app fechado.
+
+## Recuperar quando o banco local foi apagado
+
+Se a pasta `dados/` ainda tem `contas.sqlite` e a configuração `github_backup.local.json` segue salva, feche o FrotaGestor e reabra **Abrir_FrotaGestor.cmd**. Com a sessão existente, a aplicação redirecionará automaticamente para **Sincronização GitHub** quando detectar ausência das tabelas da conta. Com o login novo, também abrirá a tela de sincronização. Use **Restaurar backup selecionado** para baixar os abastecimentos e cadastros.
+
+Se a configuração não existir mais, informe o mesmo repositório, token e **a mesma chave de criptografia** usados no envio anterior. Faça login usando a conta local correspondente ao e-mail do backup. Não clique em Enviar antes de confirmar que os dados voltaram. Caso `contas.sqlite` também tenha sido apagado, será necessário recriar a conta local usando **o mesmo e-mail**, configurar novamente a sincronização e restaurar.
+
+A restauração salva uma cópia prévia sempre que algum arquivo SQLite local existir, mesmo que esteja vazio ou sem tabelas. Se não existir arquivo local, não há arquivo anterior a preservar.
+
+
+## Instalação automática no Windows
+
+- **Iniciar tudo com um clique:** `00_INSTALAR_E_ABRIR.cmd`.
+- **Uso normal:** `Abrir_FrotaGestor.cmd` ou atalho `FrotaGestor` na Área de Trabalho.
+- **Demonstração:** `Abrir_Demonstracao.cmd`.
+- **Somente preparar (sem abrir):** `Somente_Instalar.cmd`.
+- O bootstrap é **online na primeira instalação**: se não houver Python compatível, baixa e instala **Python 3.13.17** a partir de `python.org`, verificando o SHA-256 e a assinatura da Python Software Foundation. Instala apenas no perfil do usuário, sem exigir alterações no PATH global. Verifica depois a criptografia e instala `cryptography==46.0.6` num ambiente isolado, apenas se ela estiver indisponível.
+- Se Python e dependências já estiverem preparados, **não baixa nem reinstala** nada. No trabalho, as políticas corporativas podem impedir a instalação automática: nesse caso, consulte o suporte de TI.
+- O pacote **não inclui `dados/` nem `github_backup.local.json`**. Não os exclua ao atualizar. O ambiente `.frotagestor_venv/` é recriado se mudar de PC ou ficar inválido.
+- A sincronização pelo GitHub é manual. O primeiro preparo precisa de internet, mas o cadastro e consultas locais funcionam offline depois de preparados.
+- As versões 3.13.17 (Python) e 46.0.6 (`cryptography`) foram escolhidas para instalação reproduzível, mas esta instalação não substitui futuras atualizações de segurança. Revise as versões periodicamente.
+
+## Relatórios
+
+Na aba Relatórios, selecione o período e os filtros. Abra o Relatório de abastecimentos A4 para consultar gastos e consumo por veículo, a Conferência A4 para revisar cada nota ou Médias para WhatsApp para copiar a mensagem por placa.

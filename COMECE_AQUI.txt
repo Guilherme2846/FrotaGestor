@@ -1,0 +1,44 @@
+FROTAGESTOR - PACOTE AUTOINSTALAVEL (Windows 10/11)
+===================================================
+
+PRIMEIRO USO, MESMO EM PC SEM PYTHON:
+1. Extraia o ZIP INTEIRO para uma pasta definitiva, por exemplo:
+   Documentos\FrotaGestor
+2. Conecte o PC a internet (somente no primeiro preparo e para o GitHub).
+3. De dois cliques em: 00_INSTALAR_E_ABRIR.cmd
+4. O programa verifica o Python, instala se faltar e prepara a criptografia.
+5. O FrotaGestor abre no navegador e cria um atalho na Area de Trabalho.
+
+NO DIA A DIA:
+- Abra o atalho FrotaGestor ou Abrir_FrotaGestor.cmd.
+- Nao precisa instalar dependencias novamente se o ambiente estiver pronto.
+- O aplicativo e seu banco SQLite sao locais. GitHub e usado so
+  quando voce clicar em Enviar ou Restaurar na tela de sincronizacao.
+
+SE JA TEM O FROTAGESTOR E DADOS REAIS:
+- Feche a janela do programa.
+- Faca copia da pasta anterior INTEIRA (incluindo dados/).
+- Extraia o pacote NOVO dentro da pasta EXISTENTE, substituindo
+  somente os arquivos do programa. Nao apague a pasta dados/.
+- O pacote nao inclui dados/ nem github_backup.local.json, portanto
+  nao substitui seus dados locais ou suas credenciais.
+
+NO COMPUTADOR DO TRABALHO:
+- Se for uma instalacao nova, crie sua conta local usando o MESMO
+  e-mail usado em casa. A senha pode ser diferente.
+- Entre em Sincronizacao GitHub e informe o repositorio privado,
+  o token e a MESMA chave de criptografia utilizada em casa.
+- Clique em Restaurar backup, depois de conferir a data da copia.
+- NAO clique em Enviar antes de restaurar o backup bom.
+
+CUIDADOS:
+- O ZIP nao inclui sua base, suas senhas, seu token ou chave privada.
+- A primeira instalacao exige internet para baixar Python (se faltar)
+  e a biblioteca de criptografia, de fontes oficiais.
+- A versao e para Windows 10/11 64 bits (x64), e pode nao funcionar
+  se o computador da empresa bloquear instalacoes ou downloads.
+- A pasta deve permitir escrita. Evite C:\Program Files e locais
+  sincronizados automaticamente durante a execucao do banco SQLite.
+- Nao divulgue token do GitHub nem chave de criptografia.
+
+AJUDA E DETALHES: leia README.md.
