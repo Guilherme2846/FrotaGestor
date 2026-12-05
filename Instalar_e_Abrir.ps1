@@ -3,7 +3,8 @@
 # Nao altera nem remove a pasta dados/ nem o arquivo github_backup.local.json.
 param(
     [ValidateSet('iniciar','demonstracao','instalar')]
-    [string]$Modo = 'iniciar'
+    [string]$Modo = 'iniciar',
+    [switch]$SemAtalho
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -11,6 +12,10 @@ $Pasta = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Venv = Join-Path $Pasta '.frotagestor_venv'
 $VenvPython = Join-Path $Venv 'Scripts\python.exe'
 $MarcaPython = 'FG_PYTHON_OK_8011'
+$Dependencias = Join-Path $Pasta 'requirements-backup.txt'
+$LinhaCrypto = (Get-Content -Raw -LiteralPath $Dependencias).Trim()
+if ($LinhaCrypto -notmatch '^cryptography==([0-9]+\.[0-9]+\.[0-9]+)$') { throw 'Arquivo de dependencias invalido.' }
+$VersaoCrypto = $Matches[1]
 $MarcaDependencia = 'FG_CRYPTO_OK_8011'
 $VersaoGerenciada = '3.13.17'
 $PastaPythonGerenciado = Join-Path $env:LOCALAPPDATA 'Programs\FrotaGestor\Python313'
@@ -29,7 +34,7 @@ function Testar-Python([string]$Executavel, [string[]]$Prefixo = @()) {
 }
 function Testar-Dependencia([string]$Executavel, [string[]]$Prefixo = @()) {
     try {
-        $Codigo = "import sqlite3, cryptography; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; major=int(cryptography.__version__.split('.')[0]); assert 42 <= major < 50; print('$MarcaDependencia')"
+        $Codigo = "import sqlite3, cryptography; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; assert cryptography.__version__ == '$VersaoCrypto'; print('$MarcaDependencia')"
         $Resposta = & $Executavel @Prefixo '-c' $Codigo 2>$null
         return ($LASTEXITCODE -eq 0 -and $Resposta -contains $MarcaDependencia)
     } catch { return $false }
@@ -100,25 +105,18 @@ function Instalar-PythonOficial {
     return @{ Exe = $ExePythonGerenciado; Args = @() }
 }
 function Criar-Ambiente([hashtable]$Interpretador) {
-    if (Test-Path -LiteralPath $Venv) {
-        Mensagem 'Ambiente local antigo/incompleto encontrado. Recriando apenas as dependencias...'
-        Remove-Item -LiteralPath $Venv -Recurse -Force
-    }
-    Mensagem 'Preparando ambiente exclusivo do FrotaGestor...'
-    $Origem = $Interpretador.Exe
-    $Prefixo = [string[]]$Interpretador.Args
-    $UsarExistente = Testar-Dependencia $Origem $Prefixo
-    if ($UsarExistente) {
-        & $Origem @Prefixo '-m' 'venv' '--system-site-packages' $Venv
-    } else {
+    if (-not (Testar-Python $VenvPython)) {
+        Mensagem 'Preparando ambiente exclusivo do FrotaGestor...'
+        $Origem = $Interpretador.Exe
+        $Prefixo = [string[]]$Interpretador.Args
         & $Origem @Prefixo '-m' 'venv' $Venv
-    }
-    if ($LASTEXITCODE -ne 0 -or -not (Testar-Python $VenvPython)) {
-        throw 'Falha ao criar o ambiente Python. Verifique as permissoes da pasta e a instalacao do Python.'
+        if ($LASTEXITCODE -ne 0 -or -not (Testar-Python $VenvPython)) {
+            throw 'Falha ao preparar o ambiente Python. Confira as permissoes da pasta.'
+        }
     }
     if (-not (Testar-Dependencia $VenvPython)) {
         Mensagem 'Instalando biblioteca de criptografia (somente dentro da pasta FrotaGestor)...'
-        & $VenvPython '-m' 'pip' 'install' '--disable-pip-version-check' '--no-input' '--only-binary=:all:' '--retries' '2' '--timeout' '35' 'cryptography==46.0.6'
+        & $VenvPython '-m' 'pip' 'install' '--disable-pip-version-check' '--no-input' '--only-binary=:all:' '--retries' '2' '--timeout' '35' '--requirement' $Dependencias
         if ($LASTEXITCODE -ne 0) {
             throw 'Nao foi possivel instalar a criptografia. Confirme a internet e tente novamente.'
         }
@@ -164,7 +162,7 @@ try {
         Criar-Ambiente $Interpretador
         Mensagem 'Dependencias configuradas e verificadas.'
     }
-    Criar-Atalho
+    if (-not $SemAtalho) { Criar-Atalho }
     if ($Modo -eq 'instalar') {
         Write-Host ''
         Write-Host 'Instalacao concluida. Abra Abrir_FrotaGestor.cmd quando quiser.' -ForegroundColor Green

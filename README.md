@@ -57,7 +57,7 @@ criptografado com AES-256-GCM. O login e a senha são mantidos localmente em `da
 ### Cuidados essenciais
 
 - **Não envie** o token nem a chave em chats ou ao repositório público do código.
-- As configurações privadas ficam em `github_backup.local.json`, excluído por `.gitignore`.
+- As configurações ficam em `dados/config-backup/`, separadas por conta. Token e chave são protegidos pelo perfil Windows via DPAPI.
 - O aplicativo recusa enviar quando existe versão remota que este PC ainda não recuperou.
   Se houver lançamentos não enviados nos dois PCs, **não restaure antes de baixar um backup
   local** pela opção *Baixar backup*. A sincronização não faz mesclagem automática.
@@ -74,7 +74,7 @@ criptografado com AES-256-GCM. O login e a senha são mantidos localmente em `da
 
 ## Recuperar quando o banco local foi apagado
 
-Se a pasta `dados/` ainda tem `contas.sqlite` e a configuração `github_backup.local.json` segue salva, feche o FrotaGestor e reabra **Abrir_FrotaGestor.cmd**. Com a sessão existente, a aplicação redirecionará automaticamente para **Sincronização GitHub** quando detectar ausência das tabelas da conta. Com o login novo, também abrirá a tela de sincronização. Use **Restaurar backup selecionado** para baixar os abastecimentos e cadastros.
+Se a pasta `dados/` ainda tem `contas.sqlite` e a configuração desta conta está disponível no mesmo perfil Windows, feche o FrotaGestor e reabra **Abrir_FrotaGestor.cmd**. Com a sessão existente, a aplicação redirecionará automaticamente para **Sincronização GitHub** quando detectar ausência das tabelas da conta. Com o login novo, também abrirá a tela de sincronização. Use **Restaurar backup selecionado** para baixar os abastecimentos e cadastros.
 
 Se a configuração não existir mais, informe o mesmo repositório, token e **a mesma chave de criptografia** usados no envio anterior. Faça login usando a conta local correspondente ao e-mail do backup. Não clique em Enviar antes de confirmar que os dados voltaram. Caso `contas.sqlite` também tenha sido apagado, será necessário recriar a conta local usando **o mesmo e-mail**, configurar novamente a sincronização e restaurar.
 
@@ -87,12 +87,22 @@ A restauração salva uma cópia prévia sempre que algum arquivo SQLite local e
 - **Uso normal:** `Abrir_FrotaGestor.cmd` ou atalho `FrotaGestor` na Área de Trabalho.
 - **Demonstração:** `Abrir_Demonstracao.cmd`.
 - **Somente preparar (sem abrir):** `Somente_Instalar.cmd`.
-- O bootstrap é **online na primeira instalação**: se não houver Python compatível, baixa e instala **Python 3.13.17** a partir de `python.org`, verificando o SHA-256 e a assinatura da Python Software Foundation. Instala apenas no perfil do usuário, sem exigir alterações no PATH global. Verifica depois a criptografia e instala `cryptography==46.0.6` num ambiente isolado, apenas se ela estiver indisponível.
+- O bootstrap é **online na primeira instalação**: se não houver Python compatível, baixa e instala **Python 3.13.17** a partir de `python.org`, verificando o SHA-256 e a assinatura da Python Software Foundation. Instala apenas no perfil do usuário, sem exigir alterações no PATH global. Verifica depois a criptografia e instala `cryptography==51.0.1` num ambiente isolado, apenas se ela estiver indisponível.
 - Se Python e dependências já estiverem preparados, **não baixa nem reinstala** nada. No trabalho, as políticas corporativas podem impedir a instalação automática: nesse caso, consulte o suporte de TI.
 - O pacote **não inclui `dados/` nem `github_backup.local.json`**. Não os exclua ao atualizar. O ambiente `.frotagestor_venv/` é recriado se mudar de PC ou ficar inválido.
 - A sincronização pelo GitHub é manual. O primeiro preparo precisa de internet, mas o cadastro e consultas locais funcionam offline depois de preparados.
-- As versões 3.13.17 (Python) e 46.0.6 (`cryptography`) foram escolhidas para instalação reproduzível, mas esta instalação não substitui futuras atualizações de segurança. Revise as versões periodicamente.
+- As versões 3.13.17 (Python) e 51.0.1 (`cryptography`) foram escolhidas para instalação reproduzível, mas esta instalação não substitui futuras atualizações de segurança. Revise as versões periodicamente.
 
 ## Relatórios
 
 Na aba Relatórios, selecione o período e os filtros. Abra o Relatório de abastecimentos A4 para consultar gastos e consumo por veículo, a Conferência A4 para revisar cada nota ou Médias para WhatsApp para copiar a mensagem por placa.
+
+## Atualização 1.2.0 e recuperação
+
+1. Feche a janela do servidor. Copie a pasta da instalação para um local privado antes da atualização. Ela contém o banco de identidade e pode conter segredos antigos.
+2. Extraia o ZIP na pasta que contém o app.py existente, substitua os arquivos do programa e abra 00_INSTALAR_E_ABRIR.cmd. A atualização da dependência precisa de internet. O menu Diagnóstico informa a versão, o esquema, a versão efetiva da biblioteca, a última sincronização confirmada e as alterações recentes.
+3. Entre com a conta habitual. Compare quantidade de notas, última placa/data e gastos para o mesmo período. Abra o relatório de conferência. Para reverter, pare o servidor e reabra a cópia completa da instalação anterior.
+4. O código exibido no terminal autoriza cada novo cadastro da base real. Uma configuração antiga compartilhada é migrada para as contas já existentes. Os backups mantêm os mesmos endereços. Guarde a chave de recuperação em um gerenciador de senhas. Ao mudar o destino ou a chave, o sistema solicita confirmação e preserva a configuração anterior protegida no mesmo perfil. Para acessar as versões antigas volte a configurar o destino e a chave originais.
+5. Em um PC novo, crie a conta com o mesmo e-mail, informe a chave original e um token com acesso ao repositório privado. Restaure, confira os totais e só depois envie. Se perder a chave e ainda tiver a base local, faça uma cópia local e configure um novo destino. Se só restar o arquivo remoto e faltar a chave original, a recuperação desse arquivo é inviável.
+6. Se perder contas.sqlite, preserve a instalação inteira. Use uma pasta nova para recriar o login e restaurar o remoto. Uma reinstalação sobre uma pasta com bancos antigos pode associar a primeira conta à base legada. Bancos locais baixados e cópias anteriores à restauração contêm dados legíveis de motoristas, postos e veículos. Restrinja a pasta ao responsável da frota e ao suporte autorizado. Use perfis Windows separados quando o computador for compartilhado.
+7. O responsável da frota deve definir o prazo de guarda conforme a finalidade e as regras da empresa. Revise mensalmente as cópias locais, inclusive Downloads e instalações antigas. Descarte cópias vencidas após confirmar a recuperação de uma cópia válida. O histórico de alterações permanece no banco da conta e nos backups feitos enquanto esses dados existiam. As versões antigas no GitHub continuam no histórico do repositório.

@@ -1,6 +1,7 @@
 import csv
 import json
-import html
+from relatorios import (esc, fmt, INDICADORES, grafico_periodo, conferir_media, tabela_lancamentos,
+                        historico_itens, documento_periodo, NOTA_VARIACAO, periodo_relatorio)
 import io
 import os
 import re
@@ -11,8 +12,10 @@ import sqlite3
 import sys
 import tempfile
 import webbrowser
+from indicadores import (MODELO_NOTA, JUNCAO_VEICULO, limpar_modelo, comparar_modelos, consultar_conexao, media_diesel, preco_produto, cobertura)
+from esquema import EXTRAS, preparar, VERSAO
 from contas import Contas
-from github_sync import GitHubSync, SyncError, banco_pronto
+from github_sync import GitHubSync, SyncError, banco_pronto, TRAVA_BANCO, TRAVA_SYNC, migrar_config_legada
 from contextvars import ContextVar
 from contextlib import contextmanager
 from datetime import date
@@ -27,7 +30,7 @@ DB = ROOT / "dados" / "abastecimentos.sqlite"
 base_ativa = ContextVar('base_ativa', default=None)
 usuario_ativo = ContextVar('usuario_ativo', default=None)
 PORT = 8011
-DB_ACCESS_LOCK = RLock()
+DB_ACCESS_LOCK = TRAVA_BANCO
 @contextmanager
 def banco():
     with DB_ACCESS_LOCK:
@@ -43,42 +46,27 @@ def banco():
         finally:
             con.close()
 
+def atualizar_config_antiga(contas):
+    try:
+        migrar_config_legada(ROOT, contas)
+    except (ValueError, OSError, SyncError, KeyError, TypeError, sqlite3.Error):
+        print('Configuração antiga de backup preservada. Confira as permissões da pasta e configure a sincronização na sua conta.', file=sys.stderr)
+
+
 def iniciar():
     with banco() as con:
-        con.executescript("""CREATE TABLE IF NOT EXISTS notas(
-        id INTEGER PRIMARY KEY, data TEXT NOT NULL, placa TEXT NOT NULL, modelo TEXT NOT NULL,
-        motorista TEXT NOT NULL, posto TEXT NOT NULL, km INTEGER NOT NULL,
-        diesel INTEGER NOT NULL, valor INTEGER NOT NULL, arla INTEGER NOT NULL, valorarla INTEGER NOT NULL,
-        observacao TEXT NOT NULL, chave TEXT UNIQUE NOT NULL);
-        CREATE INDEX IF NOT EXISTS placa_data ON notas(placa,data,km,id);
-        CREATE TABLE IF NOT EXISTS cadastros(
-            id INTEGER PRIMARY KEY, tipo TEXT NOT NULL, nome TEXT NOT NULL, chave TEXT NOT NULL,
-            detalhe TEXT NOT NULL DEFAULT '', observacao TEXT NOT NULL DEFAULT '', UNIQUE(tipo,chave));""")
-        con.execute('BEGIN IMMEDIATE')
-        if 'parcial' not in {r['name'] for r in con.execute('PRAGMA table_info(notas)')}:
-            con.execute('ALTER TABLE notas ADD COLUMN parcial INTEGER NOT NULL DEFAULT 0')
-        colunas_notas = {r['name'] for r in con.execute('PRAGMA table_info(notas)')}
-        if 'tipo_diesel' not in colunas_notas:
-            con.execute("ALTER TABLE notas ADD COLUMN tipo_diesel TEXT NOT NULL DEFAULT ''")
-        if 'itens' not in colunas_notas:
-            con.execute("ALTER TABLE notas ADD COLUMN itens TEXT NOT NULL DEFAULT '[]'")
-        if 'reinicio' not in colunas_notas:
-            con.execute('ALTER TABLE notas ADD COLUMN reinicio INTEGER NOT NULL DEFAULT 0')
-        if 'documento' not in colunas_notas:
-            con.execute("ALTER TABLE notas ADD COLUMN documento TEXT NOT NULL DEFAULT ''")
-        existentes = {r['name'] for r in con.execute('PRAGMA table_info(cadastros)')}
-        if 'motorista_id' not in existentes:
-            con.execute('ALTER TABLE cadastros ADD COLUMN motorista_id INTEGER REFERENCES cadastros(id)')
-        for campos in EXTRAS.values():
-            for coluna, _ in campos:
-                if coluna not in existentes:
-                    con.execute(f"ALTER TABLE cadastros ADD COLUMN {coluna} TEXT NOT NULL DEFAULT ''")
+        preparar(con)
 
-def esc(v):
-    return html.escape(str(v),quote=True)
 
-def fmt(v,casas=2):
-    return '—' if v is None else f'{v:,.{casas}f}'.translate(str.maketrans(',.','.,'))
+def registrar_alteracao(con, entidade, registro, acao, motivo):
+    sessao = usuario_ativo.get()
+    operador = sessao['email'] if sessao else 'local'
+    motivo = motivo.strip()
+    if not 1 <= len(motivo) <= 200:
+        raise ValueError('Informe um motivo de até 200 caracteres.')
+    con.execute("INSERT INTO alteracoes(operador,entidade,registro,acao,motivo,anterior) VALUES(?,?,?,?,?,?)",
+                (operador,entidade,registro['id'],acao,motivo,json.dumps(dict(registro),ensure_ascii=False)))
+
 
 def numero(s, casas):
     s=s.strip() or '0'
@@ -185,6 +173,7 @@ def gravar(f, nota_id=None):
                 raise ValueError('Abastecimento não encontrado.')
             if versao_nota(nota) != f.get('versao'):
                 raise ValueError('A nota mudou desde que foi aberta. Volte ao histórico e abra a edição novamente.')
+            registrar_alteracao(con,'nota',nota,'editar',f.get('motivo',''))
         elif con.execute('SELECT 1 FROM notas WHERE chave=?',(f['chave'],)).fetchone():
             return
         reinicio = int(bool(f.get('reinicio')))
@@ -248,63 +237,9 @@ def gravar(f, nota_id=None):
                     distancia, litros = intervalo
                     raise ValueError(f'Confira a leitura: o intervalo da nota #{ident} sugere {fmt(distancia*10/litros,2)} km/L. Revise km e litros antes de confirmar.')
 
-def limpar_modelo(valor):
-    return ' '.join((valor or '').split())
-
-def comparar_modelos(a,b):
-    a, b = limpar_modelo(a).casefold(), limpar_modelo(b).casefold()
-    return (a>b)-(a<b)
-
-# O modelo lançado tem prioridade. Notas sem modelo consultam o cadastro atual.
-MODELO_NOTA = "COALESCE(NULLIF(modelo_limpo(notas.modelo),''),modelo_limpo(veiculo.detalhe))"
-JUNCAO_VEICULO = """LEFT JOIN (SELECT chave AS placa_chave, detalhe FROM cadastros WHERE tipo='placa') veiculo
-                    ON veiculo.placa_chave=lower(notas.placa)"""
-
 def consultar(f, por_placa=False):
     with banco() as con:
         return consultar_conexao(con, f, por_placa)
-
-def consultar_conexao(con, f, por_placa=False):
-    ordem = "placa, data, km, id" if por_placa else "data DESC, km DESC, id DESC"
-    where=[]; args=[]
-    for key,col in [(k,k) for k in ('placa','modelo','motorista','posto')]:
-        if f.get(key):
-            where.append(MODELO_NOTA+' = ? COLLATE MODELO' if key=='modelo' else col+' = ? COLLATE NOCASE')
-            args.append(f[key])
-    for key,op in [('de','>='),('ate','<=')]:
-        if f.get(key):
-            where.append('data '+op+' ?'); args.append(date.fromisoformat(f[key]).isoformat())
-    if f.get('de') and f.get('ate') and f['de']>f['ate']: raise ValueError('Confira a ordem das datas.')
-    restringir_placa = 'WHERE placa=?' if f.get('placa') else ''
-    if restringir_placa:
-        args.insert(0,f['placa'].upper())
-    return con.execute(f"""WITH dias AS (
-          SELECT *, MAX(reinicio) OVER(PARTITION BY placa,data) AS tem_reinicio FROM notas {restringir_placa}
-        ), ordenadas AS (
-          SELECT *, CASE WHEN tem_reinicio THEN id ELSE km END AS ordem_dia FROM dias
-        ), series AS (
-          SELECT *, SUM(reinicio) OVER (PARTITION BY placa ORDER BY data,ordem_dia,id ROWS UNBOUNDED PRECEDING) AS serie
-          FROM ordenadas
-        ), verificadas AS (
-          SELECT *, MAX(km) OVER (PARTITION BY placa,serie ORDER BY data,ordem_dia,id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS maior_anterior FROM series
-        ), segmentos AS (
-          SELECT *, SUM(CASE WHEN km<maior_anterior THEN 1 ELSE 0 END) OVER (
-            PARTITION BY placa,serie ORDER BY data,ordem_dia,id ROWS UNBOUNDED PRECEDING) AS falhas FROM verificadas
-        ), acumulados AS (
-          SELECT id, placa, data, ordem_dia, km, diesel, parcial, serie, falhas, SUM(diesel) OVER ordem AS total,
-            SUM(valor) OVER ordem AS custo, SUM(valorarla) OVER ordem AS custo_arla FROM segmentos WHERE (maior_anterior IS NULL OR km>=maior_anterior)
-          WINDOW ordem AS (PARTITION BY placa,serie,falhas ORDER BY data,ordem_dia,id ROWS UNBOUNDED PRECEDING)
-        ), leituras AS (
-          SELECT id, serie, falhas, custo_arla-LAG(custo_arla) OVER ordem AS arla_intervalo, custo-LAG(custo) OVER ordem AS custo_intervalo, km-LAG(km) OVER ordem AS delta, total-LAG(total) OVER ordem AS litros_intervalo
-          FROM acumulados WHERE diesel>0 AND parcial=0 WINDOW ordem AS (PARTITION BY placa,serie,falhas ORDER BY data,ordem_dia,id)
-        ), anteriores AS (
-          SELECT id, LAG(delta*10.0/litros_intervalo) OVER (PARTITION BY n.placa,serie,falhas ORDER BY n.data,n.km,id) AS media_anterior
-          FROM leituras JOIN notas n USING(id) WHERE delta>0
-        ) SELECT notas.id, notas.data, notas.placa, {MODELO_NOTA} AS modelo, notas.motorista, notas.posto,
-                 notas.km, notas.diesel, notas.valor, notas.arla, notas.valorarla, notas.observacao, notas.chave,
-                 notas.parcial, notas.reinicio, notas.documento, notas.tipo_diesel, notas.itens, CASE WHEN delta>0 THEN delta END AS distancia, litros_intervalo, custo_intervalo, arla_intervalo, media_anterior
-          FROM notas LEFT JOIN leituras USING(id) LEFT JOIN anteriores USING(id) {JUNCAO_VEICULO} """
-        + (' WHERE '+' AND '.join(where) if where else '')+' ORDER BY '+ordem,args).fetchall()
 
 def opcoes(col):
     with banco() as con:
@@ -320,11 +255,6 @@ def registros(tipo):
     with banco() as con:
         return con.execute('SELECT * FROM cadastros WHERE tipo=? ORDER BY chave',(tipo,)).fetchall()
 
-EXTRAS = {
-    'placa': [('marca','Marca'), ('potencia','Potência (cv)'), ('tracao','Configuração de tração'),('tipo_diesel','Diesel habitual')],
-    'motorista': [('cidade_moradia','Cidade de moradia')],
-    'posto': [('telefone_posto','Telefone do posto')],
-}
 TRACOES = ('4x2','4x4','6x2','6x4','6x6','8x2','8x4','8x6','8x8')
 
 def lista(col):
@@ -351,12 +281,17 @@ def salvar_cadastro(tipo, f):
         raise ValueError('Informe a potência em cv como número inteiro positivo.')
     with banco() as con:
         try:
+            con.execute('BEGIN IMMEDIATE')
             if tipo == 'placa' and 'motorista_id' in f:
                 motorista_id = f['motorista_id'] or None
                 if motorista_id and not con.execute("SELECT 1 FROM cadastros WHERE tipo='motorista' AND id=?", (motorista_id,)).fetchone():
                     raise ValueError('Selecione um motorista cadastrado.')
                 dados['motorista_id'] = motorista_id
             if f.get('id'):
+                atual=con.execute('SELECT * FROM cadastros WHERE tipo=? AND id=?',(tipo,f['id'])).fetchone()
+                if atual is None or versao_nota(atual)!=f.get('versao'):
+                    raise ValueError('Cadastro alterado. Reabra a edição antes de salvar.')
+                registrar_alteracao(con,tipo,atual,'editar',f.get('motivo',''))
                 atribuicoes = ','.join(k+'=?' for k in dados)
                 cur=con.execute(f'UPDATE cadastros SET {atribuicoes} WHERE tipo=? AND id=?',
                                 (*dados.values(),tipo,f['id']))
@@ -372,12 +307,14 @@ def tela_cadastros(tipo, f, erro=''):
     tabs=''.join(f'<a class="aba" aria-current="{("page" if k==tipo else "false")}" href="/cadastros/{k}">{v[0]}</a>' for k,v in TIPOS.items())
     rows=registros(tipo)
     if f.get('id') and 'nome' not in f:
-        f=next((dict(r) for r in rows if str(r['id'])==f['id']),{})
+        f=next((dict(r,versao=versao_nota(r)) for r in rows if str(r['id'])==f['id']),{})
     url='/cadastros/'+tipo
     bloco=f'<h1>Cadastros</h1><nav class="abas">{tabs}</nav><h2>{titulo}</h2>'
     bloco+=f'<form class="nota" action="{url}" method="post"><h3>{"Editar cadastro" if f.get("id") else "Novo cadastro"}</h3>'
     if erro: bloco+=f'<p role="alert">{esc(erro)}</p>'
     bloco+=f'<input type="hidden" name="token" value="{usuario_ativo.get()["csrf"]}"><input type="hidden" name="id" value="{esc(f.get("id",""))}"><div class="grade">'
+    if f.get('id'):
+        bloco+=f'<input type="hidden" name="versao" value="{esc(f.get("versao",""))}"><label>Motivo da edição<input name="motivo" maxlength="200" required></label>'
     campos=[('nome',ident),('detalhe',detalhe),*EXTRAS[tipo],('observacao','Observação')]
     atributos={'nome':'required','potencia':'type="number" min="1" max="99999" step="1"',
                'tracao':'list="tracoes" placeholder="Ex.: 6x2"','telefone_posto':'type="tel"'}
@@ -436,7 +373,7 @@ def pagina(titulo,body):
         body = '<p class="ambiente"><strong>Demonstração</strong> · Dados fictícios</p>' + body
     if 'data-placa' in body:
         body += MASCARA_PLACA
-    return f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{titulo} · FrotaGestor</title><link rel="stylesheet" href="/estilo.css"><header><div><a href="/"><b>FrotaGestor</b></a><nav class="menu"><a href="/">Abastecimentos</a><a href="/relatorios">Relatórios</a><a href="/cadastros">Cadastros</a><a href="/backup">Baixar backup</a><a href="/sincronizacao">Sincronização GitHub</a><form method="post" action="/sair"><input type="hidden" name="token" value="{usuario_ativo.get()["csrf"]}"><button>Sair · {esc(usuario_ativo.get()["email"])}</button></form></nav></div></header><main>{body}</main></html>'''
+    return f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{titulo} · FrotaGestor</title><link rel="stylesheet" href="/estilo.css"><header><div><a href="/"><b>FrotaGestor</b></a><nav class="menu"><a href="/">Abastecimentos</a><a href="/relatorios">Relatórios</a><a href="/cadastros">Cadastros</a><a href="/backup">Baixar backup</a><a href="/sincronizacao">Sincronização GitHub</a><a href="/diagnostico">Diagnóstico</a><form method="post" action="/sair"><input type="hidden" name="token" value="{usuario_ativo.get()["csrf"]}"><button>Sair · {esc(usuario_ativo.get()["email"])}</button></form></nav></div></header><main>{body}</main></html>'''
 def destino_relatorio(consulta):
     filtros = {k:v[-1] for k,v in parse_qs(consulta).items()
                if k in ('de','ate','placa','modelo','posto','motorista','indicador')}
@@ -479,7 +416,7 @@ def formulario(f=None,erro='',nota_id=None):
     return pagina(titulo,f'''<a href="{esc(destino_relatorio(retorno))}">← Voltar ao relatório</a><h1>{titulo}</h1>
     <form method="post" action="{acao}" class="nota"><input type="hidden" name="token" value="{usuario_ativo.get()["csrf"]}"><input type="hidden" name="chave" value="{esc(f.get('chave',secrets.token_hex(16)))}">
     <input type="hidden" name="consulta_relatorio" value="{esc(retorno)}"><input type="hidden" name="versao" value="{esc(f.get('versao',''))}">
-    {('<p role="status">Nota salva. Pronto para o próximo lançamento.</p>') if f.get('continuar') else ''}{resumo_erro}<p>Enter avança nos campos. Sem ARLA, pressione Enter em ARLA (L) vazio para salvar. Com ARLA, salve com Enter no valor total do ARLA.</p><h2>Veículo e nota</h2><div class="grade">'''
+    {('<label>Motivo da edição<input name="motivo" maxlength="200" required></label>') if nota_id else ''}{('<p role="status">Nota salva. Pronto para o próximo lançamento.</p>') if f.get('continuar') else ''}{resumo_erro}<p>Enter avança nos campos. Sem ARLA, pressione Enter em ARLA (L) vazio para salvar. Com ARLA, salve com Enter no valor total do ARLA.</p><h2>Veículo e nota</h2><div class="grade">'''
     +campo('data','Data','type=date required')+campo('placa','Placa','list=placas required data-placa placeholder="ABC-1234"'+(' autofocus' if f.get('continuar') else ''))+campo('km','Hodômetro (km)','required inputmode=decimal')
     +campo('modelo','Modelo','list=modelos')+campo('motorista','Motorista','list=motoristas')+campo('posto','Posto','list=postos')+'</div>'
     +''.join(f'<datalist id="{k}s">{lista(k)}</datalist>' for k in ['placa','modelo','motorista','posto'])
@@ -587,18 +524,13 @@ def formulario(f=None,erro='',nota_id=None):
 COLUNAS=['Data','Placa','Modelo','Motorista','Posto','Hodômetro (km)','Distância (km)','Diesel (L)','Diesel (R$)','Diesel (R$/L)','Média (km/L)','ARLA (L)','ARLA (R$)','Observação','Tanque de diesel','Tipo de diesel']
 def linha(r):
     km=r['distancia']
-    return [date.fromisoformat(r['data']).strftime('%d/%m/%Y'),r['placa'],r['modelo'],r['motorista'],r['posto'],fmt(r['km']/100),fmt(km/100 if km else None),fmt(r['diesel']/1000,3),fmt(r['valor']/100),fmt(r['valor']*10/r['diesel'] if r['diesel'] else None,3),fmt(km*10/r['litros_intervalo'] if km else None,3),fmt(r['arla']/1000,3),fmt(r['valorarla']/100),r['observacao'],('Parcial' if r['parcial'] else 'Completo') if r['diesel'] else '-',r['tipo_diesel']]
-def media_diesel(rows):
-    validos=[r for r in rows if r['distancia']]
-    litros=sum(r['litros_intervalo'] for r in validos)
-    return sum(r['distancia'] for r in validos)*10/litros if litros else None
-
+    return [date.fromisoformat(r['data']).strftime('%d/%m/%Y'),r['placa'],r['modelo'],r['motorista'],r['posto'],fmt(r['km']/100),fmt(km/100 if km else None),fmt(r['diesel']/1000,3),fmt(r['valor']/100),fmt(preco_produto([r]),3),fmt(media_diesel([r]),3),fmt(r['arla']/1000,3),fmt(r['valorarla']/100),r['observacao'],('Parcial' if r['parcial'] else 'Completo') if r['diesel'] else '-',r['tipo_diesel']]
 def opcao_filtro(campo, valor, atual):
     igual = comparar_modelos(valor,atual)==0 if campo=='modelo' else valor==atual
     selecionado = ' selected' if igual else ''
     return f'<option value="{esc(valor)}"{selecionado}>{esc(valor)}</option>'
 
-def relatorio(f,rows, salvo=False):
+def relatorio(f,rows, salvo=False, numero_pagina=1):
     def select(k,t):
         return '<label>'+t+'<select name="'+k+'"><option value="">Todos</option>'+''.join(opcao_filtro(k,v,f.get(k,'')) for v in opcoes(k))+'</select></label>'
     media = media_diesel(rows)
@@ -611,249 +543,21 @@ def relatorio(f,rows, salvo=False):
     view+='<button>Consultar</button><a href="/">Limpar</a></form><div class="cards">'+''.join(f'<section><small>{t}</small><strong>{v}</strong></section>' for t,v in itens)+'</div>'
     view+=f'<div class="top"><h2>Histórico <small>({len(rows)})</small></h2><nav><a href="/csv?{esc(urlencode(f))}">Baixar CSV</a> <button onclick="window.print()">Imprimir</button></nav></div>'
     if not rows: return pagina('Abastecimentos',view+'<article>Nenhum abastecimento encontrado. Cadastre uma nota ou ajuste os filtros.</article>')
+    paginas=max(1,(len(rows)+49)//50)
+    numero_pagina=min(max(1,numero_pagina),paginas)
+    if paginas>1:
+        view+=f'<nav aria-label="Páginas do histórico">Página {numero_pagina} de {paginas} '
+        for destino,texto in ((numero_pagina-1,'Anterior'),(numero_pagina+1,'Próxima')):
+            if 1<=destino<=paginas:
+                view+=f'<a href="/?{esc(urlencode(dict(f,pagina=destino)))}">{texto}</a> '
+        view+='</nav>'
+    rows=rows[(numero_pagina-1)*50:numero_pagina*50]
     idx=[0,1,3,5,6,7,8,14,10,12]
     view+='<div class="tabela"><table><thead><tr>'+''.join('<th>'+COLUNAS[i]+'</th>' for i in idx)+'<th>Detalhes</th></tr></thead><tbody>'
     for r in rows:
         valores=linha(r)
         view+='<tr>'+''.join('<td>'+esc(valores[i] or '—')+'</td>' for i in idx)+f'<td><details><summary>Ver nota</summary><p>Diesel: {esc(r["tipo_diesel"] or "Não informado")}</p>'+''.join(f'<p>{COLUNAS[i]}: {esc(valores[i] or "—")}</p>' for i in [2,4,9,11,13])+historico_itens([r])+f'</details><a href="/editar/{r["id"]}">Editar</a> · <a href="/excluir/nota/{r["id"]}">Excluir</a></td></tr>'
     return pagina('Abastecimentos',view+'</tbody></table></div><p class="rodape">A média usa a distância entre dois tanques completos e todo o diesel abastecido nesse intervalo. O período considera a data em que o tanque foi completado. O resumo usa a distância total dividida pelos litros dos intervalos válidos.</p>')
-INDICADORES = {'consumo': ('Consumo médio', 'km/L', 3),
-               'arla': ('Preço médio do ARLA', 'R$/L', 2),
-               'conjunto': ('Custo de diesel + ARLA', 'R$/km', 3),
-               'preco': ('Preço médio do diesel', 'R$/L', 2),
-               'gasto': ('Gasto com diesel e ARLA', 'R$', 2)}
-
-def preco_produto(notas, produto='diesel'):
-    coluna_valor = 'valor' if produto=='diesel' else 'valorarla'
-    litros = sum(r[produto] for r in notas)
-    return sum(r[coluna_valor] for r in notas)*10/litros if litros else None
-
-def grafico_periodo(rows, inicio, fim, indicador, papel=False):
-    titulo, unidade, casas = INDICADORES[indicador]
-    mensal = (fim-inicio).days > 62
-    grupos = {}
-    datas = {r['data'][:7] if mensal else r['data'] for r in rows}
-    extensao = (fim-inicio).days
-    datas_ordenadas = sorted(date.fromisoformat(x+'-01' if mensal else x) for x in datas)
-    menor_espaco = min(((b-a).days for a,b in zip(datas_ordenadas,datas_ordenadas[1:])),default=extensao+1)
-    agrupar = len(datas)>8 or (len(datas)>2 and menor_espaco*10 < (datas_ordenadas[-1]-datas_ordenadas[0]).days)
-    faixa = extensao//8 + 1 if papel and agrupar else 0
-    for r in rows:
-        chave = r['data'][:7] if mensal else r['data']
-        if faixa:
-            dias = (date.fromisoformat(r['data'])-inicio).days
-            chave = date.fromordinal(inicio.toordinal()+dias//faixa*faixa).isoformat()
-        grupos.setdefault(chave, []).append(r)
-    pontos = []
-    for chave, notas in sorted(grupos.items()):
-        dia = date.fromisoformat(chave+'-01' if mensal and not faixa else chave)
-        if indicador == 'consumo':
-            valor = media_diesel(notas)
-        elif indicador == 'conjunto':
-            valor = cobertura(notas)[3]
-        elif indicador == 'arla':
-            valor = preco_produto(notas,'arla')
-        elif indicador == 'preco':
-            valor = preco_produto(notas)
-        else:
-            valor = sum(r['valor']+r['valorarla'] for r in notas)/100
-        if valor is not None:
-            pontos.append((dia, valor))
-    if not pontos:
-        return f'<article><h2>{titulo}</h2><p>Sem dados suficientes para este indicador no período.</p></article>'
-    def posicao(d):
-        return d.year*12+d.month if mensal and not faixa else d.toordinal()
-    primeiro, ultimo = posicao(pontos[0][0]), posicao(pontos[-1][0])
-    indices = [posicao(dia) for dia,_ in pontos]
-    passo = min((b-a for a,b in zip(indices,indices[1:])),default=1)
-    amplitude = ultimo-primeiro
-    escala_x = max(660/max(1,amplitude), 60/passo) if len(indices)>1 else 660/max(1,amplitude)
-    largura_svg = int(140 + max(660, escala_x*amplitude))
-    posicoes = [433 if primeiro==ultimo else 102+(i-primeiro)*escala_x for i in indices]
-    teto = max(v for _,v in pontos) or 1
-    escala = f'faixa de {faixa} dias (data inicial)' if faixa else ('mês' if mensal else 'dia')
-    partes = [f'<article><h2>{titulo} ({unidade})</h2><p>Valores por {escala} com registros para este indicador.</p>',
-              f'<div style="overflow-x:auto"><svg viewBox="0 0 {largura_svg} 220" style="display:block;width:100%;min-width:{largura_svg}px;height:auto" role="img" aria-label="{titulo} por período">']
-    if indicador == 'gasto':
-        partes.insert(1, '<p><span style="color:#933b16;font-weight:bold">━●━</span> Evolução do gasto entre as datas com compras</p>')
-    for fracao in (0, 0.5, 1):
-        y = 173 - fracao*143
-        partes.append(f'<path d="M 96 {y} H {largura_svg-30}" stroke="#d6dfdc"/><text x="88" y="{y+5}" text-anchor="end" fill="#314c48" font-size="13">{fmt(teto*fracao,casas)}</text>')
-    coordenadas = []
-    barras = []
-    marcas = []
-    tabela = []
-    largura = min(32, max(2, escala_x*0.65))
-    for (dia, valor), x in zip(pontos, posicoes):
-        y = 173-143*valor/teto
-        data_txt = dia.strftime('%m/%Y' if mensal and not faixa else '%d/%m/%Y')
-        descricao = f'<title>{data_txt} · {fmt(valor,casas)} {unidade}</title>'
-        if indicador == 'gasto':
-            barras.append(f'<rect x="{x-largura/2:.2f}" y="{y:.2f}" width="{largura:.2f}" height="{173-y:.2f}" fill="#19786a">{descricao}</rect>')
-        coordenadas.append(f'{x:.2f},{y:.2f}')
-        cor = '#933b16' if indicador=='gasto' else '#075c50'
-        marcas.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="4" fill="{cor}">{descricao}</circle>')
-        rotulo = dia.strftime('%m/%Y' if mensal and not faixa else '%d/%m')
-        marcas.append(f'<path d="M {x:.2f} 174 v 6" stroke="#718680"/>'
-                      f'<text x="{x:.2f}" y="199" text-anchor="middle" font-size="13" fill="#314c48">{rotulo}</text>')
-        marcas.append(f'<text x="{x:.2f}" y="{y-9:.2f}" text-anchor="middle" font-size="13" font-weight="bold" fill="#173e3b">{fmt(valor,casas)}</text>')
-        tabela.append(f'<tr><td>{data_txt}</td><td>{fmt(valor,casas)}</td></tr>')
-    partes.extend(barras)
-    if len(coordenadas)>1:
-        partes.append(f'<polyline points="{" ".join(coordenadas)}" fill="none" stroke="{cor}" stroke-width="3"/>')
-    partes.extend(marcas)
-    partes.append('</svg></div>')
-    partes.append(f'<details><summary>Ver valores do gráfico</summary><table><thead><tr><th>Data</th><th>{titulo} ({unidade})</th></tr></thead><tbody>')
-    return ''.join(partes+tabela)+ '</tbody></table></details></article>'
-
-def cobertura(rows):
-    validos = [r for r in rows if r['distancia']]
-    km = sum(r['distancia'] for r in validos)/100
-    custo = sum(r['custo_intervalo'] for r in validos)/100
-    arla = sum(r['arla_intervalo'] for r in validos)/100
-    return len(validos), km, custo/km if km else None, (custo+arla)/km if km else None
-
-def conferir_media(r):
-    detalhes = [f'Motorista na nota: {esc(r["motorista"] or "não informado")}. Documento: {esc(r["documento"] or "não informado")}.']
-    if r['distancia']:
-        distancia = r['distancia']
-        parciais = r['litros_intervalo']-r['diesel']
-        detalhes += [f'Hodômetro de {fmt((r["km"]-distancia)/100)} a {fmt(r["km"]/100)} km.',
-                     f'Diesel: {fmt(parciais/1000,3)} L parciais + {fmt(r["diesel"]/1000,3)} L no fechamento.',
-                     f'{fmt(distancia/100)} km ÷ {fmt(r["litros_intervalo"]/1000,3)} L = {fmt(media_diesel([r]),3)} km/L.',
-                     f'Média anterior: {fmt(r["media_anterior"],3)} km/L.']
-    elif r['reinicio']: detalhes.append('Referência reiniciada nesta nota.')
-    elif not r['diesel']: detalhes.append('Nota sem diesel.')
-    elif r['parcial']: detalhes.append('Tanque parcial. O consumo fecha no próximo tanque completo com referência válida.')
-    else: detalhes.append('Sem intervalo válido. Confira a leitura anterior e o histórico da placa.')
-    return '<details><summary>Conferir média</summary>'+''.join('<p>'+d+'</p>' for d in detalhes)+'</details>'
-
-def historico_itens(rows):
-    linhas = []
-    for nota in rows:
-        for item in json.loads(nota['itens']):
-            qtd, total = item['quantidade'], item['valor']
-            valores = (date.fromisoformat(nota['data']).strftime('%d/%m/%Y'), nota['placa'], nota['posto'],
-                       item['nome'], fmt(qtd/1000,3) if qtd is not None else '—', item['unidade'],
-                       fmt(total/100) if total is not None else '—')
-            linhas.append('<tr>'+''.join('<td>'+esc(v)+'</td>' for v in valores)+'</tr>')
-    if not linhas:
-        return ''
-    return ('<table><thead><tr><th>Data</th><th>Placa</th><th>Posto</th><th>Item</th><th>Quantidade</th>'
-            '<th>Unidade</th><th>Total (R$)</th></tr></thead><tbody>'+''.join(linhas)+'</tbody></table>')
-
-def tabela_lancamentos(rows, papel=False, consulta=""):
-    itens = ['<table><thead><tr><th>Data</th><th>Placa</th><th>Posto</th><th>Tanque</th><th>Diesel (L)</th><th>ARLA (L)</th><th>Diesel + ARLA (R$)</th><th>km/L</th><th>Variação¹</th></tr></thead><tbody>']
-    if papel:
-        itens[0] = itens[0].replace('<th>Tanque', '<th>Motorista</th><th>Km válidos</th><th>Tanque')
-    else:
-        itens[0] = itens[0].replace('</tr>', '<th>Conferência</th></tr>')
-    for r in rows:
-        media = media_diesel([r])
-        anterior = r['media_anterior']
-        variacao = 100*(media/anterior-1) if media and anterior else None
-        diferenca = ('+' if variacao>0 else '')+fmt(variacao,1)+'%' if variacao is not None else '—'
-        tanque = ('Parcial' if r['parcial'] else 'Cheio') + (' · '+r['tipo_diesel'] if r['tipo_diesel'] else '') if r['diesel'] else ('ARLA' if r['arla'] else 'Outros itens')
-        placa = r['placa']
-        valores = (date.fromisoformat(r['data']).strftime('%d/%m/%y'), placa[:3]+'-'+placa[3:], r['posto'] or '—', tanque,
-                   fmt(r['diesel']/1000,3), fmt(r['arla']/1000,3), fmt((r['valor']+r['valorarla'])/100), fmt(media,3), diferenca)
-        if papel:
-            valores = (*valores[:3], r['motorista'] or '—', fmt(r['distancia']/100 if r['distancia'] else None), *valores[3:])
-        editar = f'/editar/{r["id"]}?'+urlencode({'retorno':consulta})
-        extra = '' if papel else '<td>'+conferir_media(r)+f'<a href="{esc(editar)}">Editar esta nota</a></td>' 
-        itens.append('<tr>'+''.join(f'<td>{esc(x)}</td>' for x in valores)+extra+'</tr>')
-    return ''.join(itens)+'</tbody></table>'
-
-NOTA_VARIACAO = 'Posto e motorista correspondem à nota de fechamento. ¹ Variação em relação à média anterior válida da mesma placa. O traço indica que faltou referência para calcular.'
-
-def periodo_relatorio(inicio, fim):
-    from calendar import monthrange
-    meses = 'janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro'.split()
-    mes = meses[inicio.month-1]
-    if inicio == fim:
-        return f'{inicio.day} de {mes} de {inicio.year}'
-    if inicio == fim.replace(day=1) and fim.day == monthrange(fim.year,fim.month)[1]:
-        return f'{mes.capitalize()} de {inicio.year}'
-    return f'Período de {inicio:%d/%m/%Y} a {fim:%d/%m/%Y}'
-
-def documento_periodo(rows, filtros, inicio, fim, tipo):
-    periodo = periodo_relatorio(inicio,fim)
-    grupos = {}
-    for nota in sorted(rows,key=lambda r:(r['placa'],r['data'],r['km'],r['id'])):
-        grupos.setdefault(nota['placa'],[]).append(nota)
-    def rotulo(p):
-        return p[:3]+'-'+p[3:]
-    def gasto(notas):
-        return sum(r['valor']+r['valorarla'] for r in notas)/100
-    def medida(valor,unidade):
-        return fmt(valor)+' '+unidade if valor is not None else 'Sem média'
-    selecao=' · '.join(f'{k.capitalize()} {v}' for k,v in filtros.items() if k in ('placa','modelo','posto','motorista') and v)
-    if tipo=='zap':
-        linhas=['*Médias de diesel*',periodo]
-        if selecao: linhas.append(selecao)
-        linhas.append('')
-        for p,notas in grupos.items():
-            linhas.append(rotulo(p)+' · '+medida(media_diesel(notas),'km/L'))
-        if not grupos: linhas.append('Nenhum lançamento no período.')
-        mensagem=esc('\n'.join(linhas))
-        return f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Médias para WhatsApp</title>
-        <style>body{{font:16px system-ui;color:#193c32;max-width:540px;margin:40px auto;padding:0 16px}}textarea{{box-sizing:border-box;width:100%;padding:14px;font:inherit;line-height:1.6}}button{{padding:10px 16px;cursor:pointer}}</style>
-        <h1>Médias para WhatsApp</h1><textarea id="texto" aria-label="Mensagem para copiar" readonly rows="{min(24,max(7,len(linhas)))}">{mensagem}</textarea><p><button onclick="copiar()">Copiar mensagem</button> <span id="aviso" role="status"></span></p>
-        <script>async function copiar(){{const t=document.getElementById('texto');let ok=false;try{{await navigator.clipboard.writeText(t.value);ok=true}}catch{{t.focus();t.select();ok=document.execCommand('copy')}}document.getElementById('aviso').textContent=ok?'Mensagem copiada.':'Texto selecionado. Use Ctrl+C.'}}</script></html>'''
-    titulo='Relatório de abastecimentos' if tipo=='resumo' else 'Conferência de abastecimentos'
-    css="""@page{size:A4 portrait;margin:13mm}*{box-sizing:border-box}body{margin:0;background:#edf1ee;color:#193b32;font:10pt Arial,sans-serif}
-    main{background:white;width:210mm;max-width:100%;margin:auto;padding:13mm}header,.destaque{display:flex;justify-content:space-between}
-    header{border-bottom:1px solid #bacbc2;padding-bottom:12px}h1{font-size:25pt;margin:24px 0 8px}h2{font-size:14pt;margin:22px 0 8px;break-after:avoid}
-    .destaque{padding:16px;background:#eaf2ec;margin-top:20px}.destaque div{width:50%}.destaque b{display:block;font-size:19pt;margin-top:5px}
-    table{border-collapse:collapse;width:100%;font-size:9pt}td,th{text-align:right;padding:7px 3px;border-bottom:1px solid #d5ded7}td:first-child,th:first-child,td:nth-child(2),th:nth-child(2){text-align:left}
-    small{display:block;color:#435c4e}thead{display:table-header-group}footer{margin-top:20px;color:#435c4e;font-size:9pt}nav{text-align:center;padding:8px}button{padding:7px 14px}
-    @media print{nav{display:none}main{margin:0;width:auto;padding:0}body{background:white}tr{break-inside:avoid}.destaque{print-color-adjust:exact}}"""
-    if tipo=='resumo':
-        css += """
-        body{font-size:11.5pt}header{color:#265b49}
-        h1{font-size:27pt;margin:16px 0 6px}h2{font-size:15pt;margin:16px 0 6px}
-        .destaque{padding:12px 15px;margin-top:12px}.destaque b{font-size:22pt}
-        table{font-size:11pt;font-variant-numeric:tabular-nums}
-        td,th{padding:4px 4px}td:first-child,td:nth-child(n+3){white-space:nowrap}
-        td:nth-child(2){overflow-wrap:anywhere}th{font-size:10pt}
-        tbody tr:last-child{background:#edf3ee;font-weight:bold}
-        footer{font-size:10pt;margin-top:12px}
-        @media print{@page{margin:10mm}header{padding-bottom:6px}p{margin:5px 0}
-        .destaque{margin-top:8px}thead{display:table-header-group}tbody tr:last-child{break-before:avoid}}
-        """
-        if len(grupos)>15:
-            css += """@media print{td,th{padding:1.5px 4px}td{line-height:1.12}
-                h1{margin-top:10px}.destaque{padding:7px 12px}h2{margin-top:10px}}"""
-    demo='Simulação com dados fictícios' if DB.name=='demonstracao.sqlite' else ''
-    partes=[f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>{titulo}</title><style>{css}</style><nav><button onclick="window.print()">Imprimir ou salvar PDF</button></nav><main><header><b>FrotaGestor</b>{demo}</header><h1>{titulo}</h1><p>{periodo} · {esc(selecao or "Toda a frota")} · {len(rows)} lançamentos</p><div class="destaque"><div>Gasto com diesel + ARLA<b>R$ {fmt(gasto(rows))}</b></div><div>Preço médio do diesel<b>{medida(preco_produto(rows),"R$/L")}</b></div></div>
-    <p>Diesel + ARLA por km <b>{medida(cobertura(rows)[3],"R$/km")}</b> · Média de diesel <b>{medida(media_diesel(rows),"km/L")}</b></p>
-    <p>Diesel R$ {fmt(sum(r["valor"] for r in rows)/100)} · ARLA R$ {fmt(sum(r["valorarla"] for r in rows)/100)}</p>''']
-    def cab(colunas):
-        return '<table><thead><tr>'+''.join('<th>'+c+'</th>' for c in colunas)+'</tr></thead><tbody>'
-    def linha(valores):
-        return '<tr>'+''.join('<td>'+v+'</td>' for v in valores)+'</tr>'
-    if tipo=='resumo':
-        partes.append('<h2>Consumo e custo por veículo</h2>'+cab(['Placa','Modelo','Km válidos','km/L','Diesel + ARLA<br>R$','Diesel + ARLA<br>R$/km']))
-        for p,notas in [*grupos.items(),('',rows)]:
-            modelos=', '.join(sorted({r['modelo'] for r in notas if r['modelo']})) if p else ''
-            _,km,_,custo=cobertura(notas)
-            partes.append(linha([esc(rotulo(p)) if p else '<b>Frota</b>',esc(modelos),fmt(km),fmt(media_diesel(notas)),fmt(gasto(notas)),fmt(custo)]))
-        partes.append('</tbody></table>')
-    else:
-        for p,notas in grupos.items():
-            modelos=', '.join(sorted({r['modelo'] for r in notas if r['modelo']}))
-            partes.append(f'<h2>{esc(rotulo(p))} · {esc(modelos)}</h2><p>Diesel + ARLA · R$ {fmt(gasto(notas))} · {medida(cobertura(notas)[3],"R$/km")}</p>')
-            partes.append(cab(['Data','Posto / motorista','Hodômetro<br>km','Trecho<br>km','Diesel<br>L','ARLA<br>L','Diesel + ARLA<br>R$','Média<br>km/L','Variação<br>%']))
-            for r in notas:
-                m=media_diesel([r]); anterior=r['media_anterior']
-                tanque=('Parcial' if r['parcial'] else 'Cheio') if r['diesel'] else ''
-                partes.append(linha([date.fromisoformat(r['data']).strftime('%d/%m/%y'),esc(r['posto'] or '—')+'<small>'+esc(r['motorista'] or '—')+'</small>',fmt(r['km']/100),fmt(r['distancia']/100 if r['distancia'] else None),fmt(r['diesel']/1000,3)+'<small>'+esc((tanque+' '+r['tipo_diesel']).strip())+'</small>',fmt(r['arla']/1000,3),fmt(gasto([r])),fmt(m,3),fmt((m/anterior-1)*100 if anterior and m else None,1)]))
-            partes.append('</tbody></table>')
-    if not rows: partes.append('<p>Nenhum lançamento para os filtros selecionados.</p>')
-    partes.append('<footer>O gasto soma as compras do período. A média e o custo por km usam os trechos válidos entre tanques cheios, incluindo os parciais intermediários.</footer></main></html>')
-    return ''.join(partes)
-
-
 def painel_mensal(f, mes, papel=False):
     from calendar import monthrange
     if not re.fullmatch(r'[0-9]{4}-[0-9]{2}', mes):
@@ -869,7 +573,7 @@ def painel_mensal(f, mes, papel=False):
     if indicador not in INDICADORES:
         indicador = 'consumo'
     if papel:
-        return documento_periodo(rows, filtros, inicio, fim, papel)
+        return documento_periodo(rows, filtros, inicio, fim, papel, DB.name=="demonstracao.sqlite")
     html = ['<div class="top"><h1>Relatório de abastecimentos</h1></div>',
             f'<form class="filtros"><label>De<input type="date" name="de" value="{inicio}" required></label>'
             f'<label>Até<input type="date" name="ate" value="{fim}" required></label>']
@@ -975,8 +679,8 @@ class Handler(BaseHTTPRequestHandler):
         extra = ''
         if cadastro:
             extra = '<label>Confirme a senha<input type="password" name="confirmacao" autocomplete="new-password" required></label>'
-            if primeira:
-                extra += '<label>Código da primeira conta (janela do programa)<input name="codigo" required></label>'
+            if primeira or not self.server.contas.demo:
+                extra += '<label>Código de cadastro (janela do programa)<input name="codigo" required></label>'
         senha = 'Nova senha (15 ou mais caracteres)' if cadastro else 'Senha'
         outra = '<a href="/login">Já tenho conta</a>' if cadastro else '<a href="/criar-conta">Criar minha conta</a>'
         mensagem = f'<p role="alert">{esc(erro)}</p>' if erro else ''
@@ -1011,7 +715,7 @@ class Handler(BaseHTTPRequestHandler):
         csrf = esc(usuario_ativo.get()['csrf'])
         repo = esc(config.get('repository','Guilherme2846/FrotaGestor-Backups'))
         device = esc(config.get('device','Trabalho'))
-        key_help = ('Chave já salva nesta instalação. Deixe em branco para mantê-la.' if config.get('key') else
+        key_help = ('Chave já salva nesta instalação. Deixe em branco para mantê-la.' if config.get('protegido') else
                     'Clique em Gerar chave e guarde-a em local seguro. Use exatamente a mesma no outro PC.')
         setup = f'''<article><h2>1. Configurar este computador</h2>
           <p>Informe seu repositório privado e o token de acesso. A configuração fica somente neste computador.</p>
@@ -1019,15 +723,16 @@ class Handler(BaseHTTPRequestHandler):
           <input type="hidden" name="token" value="{csrf}">
           <label>Repositório privado no GitHub<input name="repository" required value="{repo}"></label>
           <label>Nome deste computador<input name="device" required maxlength="40" value="{device}" placeholder="Trabalho ou Casa"></label>
-          <label>Token de acesso ao GitHub<input type="password" name="github_token" placeholder="{'Deixe em branco para manter o token salvo' if config.get('token') else 'Cole seu token github_pat_...'}" autocomplete="new-password"></label>
-          <label>Chave de criptografia (64 caracteres)<input type="text" id="chave-backup" name="key" maxlength="64" minlength="64" pattern="[0-9a-fA-F]{{64}}" placeholder="{'Deixe em branco para manter a chave salva' if config.get('key') else 'Gere uma chave segura abaixo'}" autocomplete="off" spellcheck="false"></label>
+          <label>Token de acesso ao GitHub<input type="password" name="github_token" placeholder="{'Deixe em branco para manter o token salvo' if config.get('protegido') else 'Cole seu token github_pat_...'}" autocomplete="new-password"></label>
+          <label>Chave de criptografia (64 caracteres)<input type="text" id="chave-backup" name="key" maxlength="64" minlength="64" pattern="[0-9a-fA-F]{{64}}" placeholder="{'Deixe em branco para manter a chave salva' if config.get('protegido') else 'Gere uma chave segura abaixo'}" autocomplete="off" spellcheck="false"></label>
           <button type="button" onclick="gerarChaveBackup()">Gerar chave nova</button>
           <p><small>{esc(key_help)}</small> <strong>Não gere outra chave se já tiver backups anteriores.</strong></p>
+          <label><input type="checkbox" name="troca" value="SIM">Confirmo a troca de chave ou repositório, caso tenha alterado esses campos.</label>
           <button type="submit">Salvar configuração</button></form></article>
           <script>function gerarChaveBackup(){{const arr=new Uint8Array(32);crypto.getRandomValues(arr);
           document.getElementById('chave-backup').value=Array.from(arr,b=>b.toString(16).padStart(2,'0')).join('');}}</script>'''
         content = title+info+notice+setup
-        if not config.get('token') or not config.get('key'):
+        if not config.get('protegido') or not config.get('protegido'):
             content += '<article><h2>2. Enviar ou recuperar</h2><p>Salve primeiro a configuração acima.</p></article>'
             return pagina('Sincronização GitHub', content)
         try:
@@ -1082,21 +787,18 @@ class Handler(BaseHTTPRequestHandler):
         sync = self.sync_service()
         try:
             if path == '/sincronizacao/configurar':
-                sync.save_config(data.get('repository',''), data.get('github_token',''), data.get('key',''), data.get('device',''))
+                sync.save_config(data.get('repository',''), data.get('github_token',''), data.get('key',''), data.get('device',''),data.get('troca')=='SIM')
                 msg = 'Configuração salva neste computador.'
             elif path == '/sincronizacao/enviar':
-                with DB_ACCESS_LOCK:
-                    msg = sync.upload()
+                msg = sync.upload()
             elif path == '/sincronizacao/manter-local':
                 if data.get('confirmar') != 'SIM':
                     raise SyncError('Confirme que deseja manter a base deste computador.')
-                with DB_ACCESS_LOCK:
-                    msg = sync.upload(substituir_sha=data.get('sha_visto',''))
+                msg = sync.upload(substituir_sha=data.get('sha_visto',''))
             elif path == '/sincronizacao/restaurar':
                 if data.get('confirmar') != 'SIM':
                     raise SyncError('É necessário confirmar a substituição dos dados locais.')
-                with DB_ACCESS_LOCK:
-                    msg = sync.restore(data.get('ref',''))
+                msg = sync.restore(data.get('ref',''))
             else:
                 return self.send_error(404)
             return self.redirecionar('/sincronizacao?resultado='+urlencode({'texto':msg}).split('=',1)[1])
@@ -1104,10 +806,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.enviar(self.sync_page(error=str(error)), status=422)
 
     def do_GET(self):
-        self.despachar(False)
+        self.atender(False)
 
     def do_POST(self):
-        self.despachar(True)
+        self.atender(True)
+
+    def atender(self, post):
+        try:
+            self.despachar(post)
+        except (sqlite3.Error, OSError, ValueError) as erro:
+            print("Falha de armazenamento ou leitura:", type(erro).__name__, file=sys.stderr)
+            self.enviar("<meta charset=utf-8><h1>Falha ao acessar os dados</h1><p>Confira o histórico antes de repetir o lançamento. Verifique espaço livre e permissões da pasta.</p>",status=503)
 
     def despachar(self, post):
         if not self.permitido(): return
@@ -1140,6 +849,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 pronta = banco_pronto(arquivo)
                 if cadastro:
+                    with TRAVA_SYNC:
+                        atualizar_config_antiga(contas)
                     iniciar()
                     if contas.demo:
                         carregar_demonstracao()
@@ -1163,15 +874,32 @@ class Handler(BaseHTTPRequestHandler):
                 # Sessões antigas podem continuar válidas após o banco local ser removido.
                 return self.redirecionar('/sincronizacao')
             if post and u.path.startswith('/sincronizacao/'):
-                return self.sync_post(u.path, dados)
+                with TRAVA_SYNC:
+                    return self.sync_post(u.path, dados)
             if u.path != '/sincronizacao':
                 with banco() as con:
-                    migrar = not con.execute("SELECT 1 FROM pragma_table_info('notas') WHERE name='itens'").fetchone()
+                    migrar = con.execute('PRAGMA user_version').fetchone()[0]!=VERSAO
                 if migrar:
                     iniciar()
             exclusao = re.fullmatch(r'/excluir/(nota|motorista|placa|posto)/([1-9][0-9]{0,17})', u.path)
             if exclusao:
                 return self.excluir(exclusao[1], int(exclusao[2]), dados if post else None)
+            if not post and u.path=='/diagnostico':
+                import cryptography
+                with banco() as con:
+                    esquema = con.execute('PRAGMA user_version').fetchone()[0]
+                    linhas = list(con.execute('SELECT instante,operador,entidade,registro,acao,motivo FROM alteracoes ORDER BY id DESC LIMIT 100'))
+                confirmado = 'Sem confirmação neste PC'
+                sync = self.sync_service()
+                if sync.config_file.is_file():
+                    try:
+                        confirmado = sync.load()._state().get('confirmado_em',confirmado)
+                    except SyncError:
+                        confirmado = 'Configuração indisponível neste perfil Windows'
+                corpo = f'<h1>Diagnóstico local</h1><p>Versão 1.2.0 · esquema {esquema} · criptografia {esc(cryptography.__version__)} · última sincronização confirmada (UTC) {esc(confirmado)}</p>'
+                corpo += '<h2>Últimas 100 alterações desta conta</h2><table><tr><th>Data UTC</th><th>Operador</th><th>Tipo</th><th>Registro</th><th>Ação</th><th>Motivo</th></tr>'
+                corpo += ''.join('<tr>'+''.join('<td>'+esc(v)+'</td>' for v in r)+'</tr>' for r in linhas)+'</table>'
+                return self.enviar(pagina('Diagnóstico',corpo))
             if post: return self.gravar_pagina(dados)
             return self.ler_pagina(u)
         finally:
@@ -1194,6 +922,10 @@ class Handler(BaseHTTPRequestHandler):
             if dados is not None:
                 if versao != dados.get('versao'):
                     return self.enviar(pagina('Exclusão','<p>O registro mudou. Abra a confirmação novamente.</p>'),status=409)
+                motivo=dados.get('motivo','').strip()
+                if not 1 <= len(motivo) <= 200:
+                    return self.enviar(pagina('Exclusão','<p>Informe o motivo da exclusão.</p>'),status=422)
+                registrar_alteracao(con,tipo,registro,'excluir',motivo)
                 if tipo=='motorista':
                     con.execute("UPDATE cadastros SET motorista_id=NULL WHERE tipo='placa' AND motorista_id=?", (ident,))
                 con.execute(f'DELETE FROM {tabela} WHERE {condicao}',args)
@@ -1205,7 +937,7 @@ class Handler(BaseHTTPRequestHandler):
                 corpo = (f'<h1>Excluir {esc(nome)}?</h1><p>{aviso}</p><form method="post">'
                          f'<input type="hidden" name="token" value="{usuario_ativo.get()["csrf"]}">'
                          f'<input type="hidden" name="versao" value="{versao}">'
-                         f'<button>Confirmar exclusão</button> <a href="{volta}">Cancelar</a></form>')
+                         f'<label>Motivo da exclusão<input name="motivo" required maxlength="200"></label><button>Confirmar exclusão</button> <a href="{volta}">Cancelar</a></form>')
                 return self.enviar(pagina('Confirmar exclusão',corpo))
         return self.redirecionar(volta)
 
@@ -1263,7 +995,10 @@ class Handler(BaseHTTPRequestHandler):
         exportar_por_placa = u.path == "/csv" and parse_qs(u.query).get("origem") == ["relatorio"] and not f.get("placa")
         try: rows=consultar(f, por_placa=exportar_por_placa)
         except ValueError: return self.enviar(pagina('Consulta','<p>Confira o período informado.</p><a href="/">Voltar</a>'),status=422)
-        if u.path=='/': return self.enviar(relatorio(f,rows, 'salvo' in parse_qs(u.query)))
+        if u.path=='/':
+            pagina_n = parse_qs(u.query).get('pagina',['1'])[-1]
+            pagina_n = int(pagina_n) if re.fullmatch('[0-9]{1,9}',pagina_n) else 1
+            return self.enviar(relatorio(f,rows,'salvo' in parse_qs(u.query),pagina_n))
         out=io.StringIO(); writer=csv.writer(out,delimiter=';'); writer.writerow(COLUNAS)
         for r in rows: writer.writerow(["'"+v if v.lstrip().startswith(('=','+','-','@')) else v for v in linha(r)])
         self.enviar('\ufeff'+out.getvalue(),'text/csv; charset=utf-8')
@@ -1324,8 +1059,9 @@ if __name__=='__main__':
         PORT = 8012
     with abrir_servidor(PORT, demonstracao) as servidor:
         servidor.contas = Contas(DB,demonstracao)
-        if servidor.contas.primeira():
-            print('Código para configurar a primeira conta: '+servidor.contas.codigo,flush=True)
+        atualizar_config_antiga(servidor.contas)
+        if not demonstracao or servidor.contas.primeira():
+            print('Código para autorizar cadastro de conta: '+servidor.contas.codigo,flush=True)
         PORT = servidor.server_port
         url=f'http://127.0.0.1:{PORT}'
         if demonstracao:

@@ -6,6 +6,9 @@ Apenas o banco SQLite da frota é sincronizado; contas/senhas ficam locais.
 from __future__ import annotations
 
 import base64
+import cofre
+from esquema import validar_recuperacao
+from threading import RLock
 import gzip
 import hashlib
 import hmac
@@ -66,13 +69,16 @@ def _validar_config(config):
     return dict(repository=repo, token=token, key=config['key'].lower(), device=device)
 
 
+TRAVA_BANCO = RLock()
+TRAVA_SYNC = RLock()
+
 class GitHubSync:
     def __init__(self, root: Path, email: str, db: Path, demo: bool = False):
         self.root = Path(root)
         self.db = Path(db)
         self.demo = demo
         self.email = email.strip().casefold()
-        self.config_file = self.root / CONFIG_NAME
+        self.config_file = self.root / 'dados' / 'config-backup' / (hashlib.sha256(self.email.encode()).hexdigest()+'.json')
         self.config = None
         self.remote_path = None
         self.state_file = None
@@ -84,7 +90,7 @@ class GitHubSync:
             raise SyncError('Configure primeiro o GitHub nesta instalação.')
         try:
             data = json.loads(self.config_file.read_text(encoding='utf-8'))
-            self.config = _validar_config(data)
+            self.config = _validar_config(dict(data, **json.loads(cofre.abrir(data['protegido']))))
         except (ValueError, OSError, TypeError, KeyError) as e:
             raise SyncError('Configuração do GitHub ausente ou inválida.') from e
         key = _chave(self.config['key'])
@@ -93,22 +99,21 @@ class GitHubSync:
         self.state_file = self.root / 'dados' / f'sync-{ident}.json'
         return self
 
-    def save_config(self, repo, token, key, device):
+    def save_config(self, repo, token, key, device, confirmar_troca=False):
         if self.demo:
-            raise SyncError('Não configure GitHub na demonstração.')
-        if not token.strip() and self.config_file.exists():
-            try:
-                token = json.loads(self.config_file.read_text(encoding='utf-8')).get('token', '')
-            except (OSError, ValueError):
-                pass
-        if not key.strip() and self.config_file.exists():
-            try:
-                key = json.loads(self.config_file.read_text(encoding='utf-8')).get('key', '')
-            except (OSError, ValueError):
-                pass
-        config = _validar_config(dict(repository=repo, token=token, key=key, device=device))
+            raise SyncError('Backup indisponível na demonstração.')
+        anterior = self.load().config if self.config_file.exists() else {}
+        config = _validar_config(dict(repository=repo, token=token.strip() or anterior.get('token',''),
+                    key=key.strip() or anterior.get('key',''), device=device))
+        troca = anterior and (anterior['key'] != config['key'] or anterior['repository'].casefold()!=repo.strip().casefold())
+        if troca and not confirmar_troca:
+            raise SyncError('Confirme a troca da chave ou do repositório. Guarde a chave anterior para recuperar as versões antigas.')
         try:
-            self._write_json(self.config_file, config)
+            protegido = cofre.selar(json.dumps({k:config[k] for k in ('token','key')}))
+            if troca:
+                self._write_json(self.config_file.with_suffix('.'+secrets.token_hex(8)+'.anterior.json'),
+                                 json.loads(self.config_file.read_text(encoding='utf8')))
+            self._write_json(self.config_file, dict(repository=config['repository'],device=config['device'],protegido=protegido))
         except OSError as e:
             raise SyncError('Não foi possível salvar a configuração neste computador. Verifique as permissões da pasta.') from e
         self.load()
@@ -131,7 +136,7 @@ class GitHubSync:
             tmp.unlink(missing_ok=True)
 
     def _github(self, method, endpoint, body=None):
-        url = 'https://api.github.com/repos/' + self.config['repository'] + '/' + endpoint
+        url = 'https://api.github.com/repos/' + self.config['repository']  + ('/' + endpoint if endpoint else '')
         headers = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
                    'Authorization': 'Bearer ' + self.config['token'], 'User-Agent': 'FrotaGestor-Local-Backup'}
         if body is not None:
@@ -201,9 +206,13 @@ class GitHubSync:
 
     def _save_state(self, sha, digest):
         self._write_json(self.state_file, {'repository': self.config['repository'], 'path': self.remote_path,
-                                           'remote_sha': sha, 'local_digest': digest})
+                                           'confirmado_em': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'remote_sha': sha, 'local_digest': digest})
 
     def _db_snapshot(self):
+        with TRAVA_BANCO:
+            return self._copiar()
+
+    def _copiar(self):
         if not self.db.is_file():
             raise SyncError('O banco desta conta ainda não foi criado. Entre no sistema e tente novamente.')
         with tempfile.TemporaryDirectory() as directory:
@@ -282,6 +291,9 @@ class GitHubSync:
 
     def upload(self, *, substituir_sha=None):
         self.load()
+        metadata = self._github('GET','')
+        if not metadata or metadata.get('private') is not True:
+            raise SyncError('Envio permitido apenas a um repositório privado confirmado pelo GitHub.')
         state = self._state()
         remote = self._content()
         sha = remote['sha'] if remote else None
@@ -312,7 +324,17 @@ class GitHubSync:
         self._save_state(result['content']['sha'], self._digest(content))
         return f'Backup enviado com sucesso por {self.config["device"]} em {timestamp}.'
 
+    def _estado_local(self):
+        with TRAVA_BANCO:
+            if not self.db.is_file():
+                return None
+            try:
+                return self._db_snapshot()
+            except sqlite3.Error:
+                return self.db.read_bytes()
+
     def restore(self, ref):
+        inicial = self._estado_local()
         self.load()
         current = self._content()
         if not current:
@@ -326,36 +348,46 @@ class GitHubSync:
             selected = self._content(ref)
         raw = self._blob(selected)
         recovered = self._decrypt(raw)
-        # Um banco inexistente ou vazio é um caso legítimo de recuperação.
-        # Nunca exigir tabelas no banco local para restaurar uma cópia válida.
-        archived_name = None
-        if self.db.is_file():
-            archive_dir = self.root / 'dados' / 'backup-antes-restaurar'
-            archive_dir.mkdir(parents=True, exist_ok=True)
-            archived_name = datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(4) + '.sqlite'
-            archive = archive_dir / archived_name
-            try:
-                local = self._db_snapshot()
-            except sqlite3.Error:
-                # Preserva os bytes brutos mesmo se o SQLite local estiver inválido.
-                local = self.db.read_bytes()
-            archive.write_bytes(local)
         self.db.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=self.db.parent, prefix='.novo-frota-', suffix='.sqlite', delete=False) as tmp:
+        with tempfile.NamedTemporaryFile(dir=self.db.parent, suffix='.sqlite', delete=False) as tmp:
             target = Path(tmp.name)
-            tmp.write(recovered)
-            tmp.flush()
-            os.fsync(tmp.fileno())
+        archived_name = None
         try:
-            self._validate_database(target.read_bytes())
-            # SQLite em modo DELETE no app; todos os contextos de banco estão fechados.
+            target.write_bytes(recovered)
             try:
+                validar_recuperacao(target)
+            except (sqlite3.Error, ValueError, TypeError, KeyError, AttributeError, ArithmeticError) as e:
+                raise SyncError('Backup incompatível com esta versão. O banco local foi preservado.') from e
+            with TRAVA_BANCO:
+                local = self._estado_local()
+                if local != inicial:
+                    raise SyncError('Houve alteração local durante a recuperação. Confira as notas e tente novamente.')
+                if local is not None:
+                    archive_dir = self.root / 'dados' / 'backup-antes-restaurar'
+                    archive_dir.mkdir(parents=True, exist_ok=True)
+                    archived_name = datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(4)+'.sqlite'
+                    (archive_dir / archived_name).write_bytes(local)
                 os.replace(target, self.db)
-            except OSError as e:
-                raise SyncError('O Windows não permitiu substituir o banco. Feche outras instâncias do FrotaGestor e tente novamente; seu banco antigo foi preservado.') from e
+                digest = self._digest(self._db_snapshot())
         finally:
             target.unlink(missing_ok=True)
         # Uma restauração antiga NÃO deve permitir sobrescrever a versão atual remota.
-        self._save_state(selected['sha'], self._digest(recovered))
+        self._save_state(selected['sha'], digest)
         anterior = (' Cópia do estado anterior salva em ' + archived_name + '.' if archived_name else ' Não existia banco local anterior.')
         return 'Dados recuperados do GitHub com sucesso.' + anterior + ' Abra Abastecimentos para conferir os registros.'
+
+def migrar_config_legada(root, contas):
+    antigo = root / CONFIG_NAME
+    if contas.demo or not antigo.is_file():
+        return
+    with closing(sqlite3.connect(contas.arquivo)) as con:
+        existentes = con.execute('SELECT email,base FROM contas').fetchall()
+    if not existentes:
+        return
+    config = _validar_config(json.loads(antigo.read_text(encoding='utf-8-sig')))
+    for email,base in existentes:
+        sync = GitHubSync(root,email,contas.legado.parent/base)
+        if not sync.config_file.exists():
+            sync.save_config(config['repository'],config['token'],config['key'],config['device'])
+        sync.load()
+    antigo.unlink()

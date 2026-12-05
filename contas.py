@@ -69,7 +69,7 @@ class Contas:
                     raise ValueError('Use uma senha com pelo menos 15 caracteres e repita-a na confirmação.')
                 con.execute('BEGIN IMMEDIATE')
                 primeiro = not con.execute('SELECT 1 FROM contas LIMIT 1').fetchone()
-                if primeiro and not hmac.compare_digest(self.codigo.encode(),dados.get('codigo','').encode()):
+                if (primeiro or not self.demo) and not hmac.compare_digest(self.codigo.encode(),dados.get('codigo','').encode()):
                     raise ValueError('Confira o código exibido na janela do FrotaGestor.')
                 base = self.legado.name if primeiro else ('demo-' if self.demo else 'frota-')+secrets.token_hex(16)+'.sqlite'
                 salt = secrets.token_bytes(16)

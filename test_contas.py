@@ -35,6 +35,10 @@ class ContasTeste(unittest.TestCase):
     def setUp(self):
         pasta = tempfile.TemporaryDirectory()
         self.addCleanup(pasta.cleanup)
+        from unittest.mock import patch
+        contexto = patch.object(app,'ROOT',Path(pasta.name))
+        contexto.start()
+        self.addCleanup(contexto.stop)
         legado = Path(pasta.name)/'abastecimentos.sqlite'
         self.contas = Contas(legado)
         self.senha = 'senha para teste temporário'
@@ -59,6 +63,20 @@ class ContasTeste(unittest.TestCase):
         _,_,pagina = self.requisicao('/novo',cookie)
         return cookie,re.search(rb'name="token" value="([^"]+)',pagina)[1].decode()
 
+    def test_edicao_exclusao_e_diagnostico(self):
+        cookie,token=self.conta('a@d.test',self.contas.codigo)
+        f=dict(token=token,data='2026-11-01',placa='TES1234',km='1500',diesel='10',valor='60',arla='',valorarla='',motorista='A',modelo='',posto='',observacao='',chave='teste')
+        self.assertEqual(self.requisicao('/salvar',cookie,f)[0],303)
+        def versao(path):
+            return re.search(rb'name="versao" value="([^"]+)',self.requisicao(path,cookie)[2])[1].decode()
+        self.assertEqual(self.requisicao('/editar/1',cookie,dict(f,versao=versao('/editar/1'),valor='70',motivo='Valor da nota'))[0],303)
+        self.assertEqual(self.requisicao('/excluir/nota/1',cookie,dict(token=token,versao=versao('/excluir/nota/1'),motivo='Nota cancelada'))[0],303)
+        status,_,html=self.requisicao('/diagnostico',cookie)
+        self.assertEqual(status,200)
+        self.assertIn(b'Valor da nota',html)
+        self.assertIn(b'Nota cancelada',html)
+        self.assertNotIn(b'TES1234',self.requisicao('/csv',cookie)[2])
+
     def test_isolamento_e_legado(self):
         for url in ('/', '/csv','/backup','/cadastros','/relatorios/a4','/editar/1'):
             self.assertEqual(self.requisicao(url)[0],303)
@@ -71,7 +89,7 @@ class ContasTeste(unittest.TestCase):
         finally:
             app.base_ativa.reset(ctx)
         a,csrf_a=self.conta('a@d.test',self.contas.codigo)
-        b,csrf_b=self.conta('b@d.test')
+        b,csrf_b=self.conta('b@d.test',self.contas.codigo)
         for url in ('/','/csv','/cadastros/motorista','/relatorios/a4?mes=2026-11'):
             self.assertIn(b'Pessoa A',self.requisicao(url,a)[2])
             self.assertNotIn(b'Pessoa A',self.requisicao(url,b)[2])

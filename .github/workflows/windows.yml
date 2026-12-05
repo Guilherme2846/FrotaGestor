@@ -1,0 +1,31 @@
+name: Validar FrotaGestor local
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Instalar e testar atualização pelo inicializador
+        shell: powershell
+        run: |
+          .\Instalar_e_Abrir.ps1 -Modo instalar -SemAtalho
+      - name: Validar ambiente instalado e casos de regressão
+        run: |
+          .\.frotagestor_venv\Scripts\python.exe -m unittest discover -v
+          .\.frotagestor_venv\Scripts\python.exe -m pip freeze | Out-File -Encoding ascii inventario.txt
+          python -m pip install pip-audit
+          python -m pip_audit -r inventario.txt
+      - name: Empacotar e calcular SHA-256
+        run: python empacotar.py .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrotaGestor-Windows
+          path: |
+            FrotaGestor_1.2.0_Windows.zip
+            FrotaGestor_1.2.0_Windows.sha256
+            inventario.txt

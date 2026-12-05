@@ -20,6 +20,8 @@ class GitHubFalso:
 
     def request(self, sync, method, endpoint, body=None):
         repo = sync.config['repository']
+        if not endpoint:
+            return {'private':True}
         if endpoint.startswith('contents/'):
             path = endpoint[len('contents/'):]
             ref = None
@@ -61,9 +63,16 @@ class GitHubFalso:
 def create_db(path, label):
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as con, con:
-        con.executescript('CREATE TABLE notas(id INTEGER PRIMARY KEY, motorista TEXT);'
-                          'CREATE TABLE cadastros(id INTEGER PRIMARY KEY, nome TEXT);')
-        con.execute('INSERT INTO notas(motorista) VALUES(?)',(label,))
+        from esquema import preparar
+        con.row_factory = sqlite3.Row
+        preparar(con)
+        inserir(con,label)
+
+
+def inserir(con,label):
+    con.execute("""INSERT INTO notas(data,placa,modelo,motorista,posto,km,diesel,valor,arla,valorarla,observacao,chave)
+                   VALUES('2026-11-01','TES1234','',?,'',10000,1000,500,0,0,'',?)""",(label,label))
+
 
 
 class BackupTeste(unittest.TestCase):
@@ -93,7 +102,7 @@ class BackupTeste(unittest.TestCase):
 
     def add(self, sync, val):
         with closing(sqlite3.connect(sync.db)) as con, con:
-            con.execute('INSERT INTO notas(motorista) VALUES(?)',(val,))
+            inserir(con,val)
 
     def test_ciclo_entre_dois_computadores_e_conflito(self):
         self.a.upload()
@@ -140,7 +149,7 @@ class BackupTeste(unittest.TestCase):
         self.assertEqual(self.names(self.a),['trabalho'])
         with self.assertRaisesRegex(SyncError,'versão'):
             self.a.upload()
-        self.b.save_config('Guilherme2846/FrotaGestor-Backups','github_pat_'+'X'*32,'c1'*32,'Casa')
+        self.b.save_config('Guilherme2846/FrotaGestor-Backups','github_pat_'+'X'*32,'c1'*32,'Casa',confirmar_troca=True)
         # Outra chave localiza outro arquivo (por conta), sem expor backup anterior.
         self.assertFalse(self.b.status()['exists'])
 
