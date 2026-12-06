@@ -1,5 +1,7 @@
 # FrotaGestor · Abastecimentos
 
+[Histórico de atualizações por versão e data](CHANGELOG.md)
+
 Aplicação local em Python 3.10+ e SQLite; o módulo de backup do GitHub requer a biblioteca `cryptography`. No Windows, extraia o ZIP e dê dois cliques em **`00_INSTALAR_E_ABRIR.cmd`**. O instalador aproveita Python já existente ou instala a versão oficial 3.13.17 se não houver Python compatível; prepara um ambiente isolado na pasta `.frotagestor_venv/`. Quando estiver pronto, inicia o sistema em http://127.0.0.1:8011 e cria um atalho na Área de Trabalho (quando possível). O primeiro preparo requer internet. Nas próximas vezes, abra **`Abrir_FrotaGestor.cmd`** ou o atalho. Mantenha a janela do programa aberta; Ctrl+C encerra.
 
 Cadastre uma nota com diesel, ARLA ou ambos. Informe litros com até três casas decimais, km e valores com até duas. Use vírgula decimal. O relatório permite filtrar por placa, modelo ou período, imprimir e exportar o resultado completo para CSV.
