@@ -2,6 +2,13 @@
 
 As versões aparecem da mais recente para a mais antiga. A data indica quando cada versão foi publicada.
 
+## 1.2.1 — 07/12/2026
+
+- Histórico, filtros, relatórios e CSV usam o modelo atual do cadastro da placa. Se estiver vazio ou faltar cadastro, vale o modelo da nota.
+- A média geral em km/L ganha destaque no topo dos dois relatórios A4.
+- A coluna de médias por veículo fica destacada em Abastecimentos. A Conferência mostra a média ao lado da placa e realça a média de cada trecho.
+- Os rótulos diferenciam consumo de diesel (km/L), preço do diesel (R$/L) e custo de diesel e ARLA por quilômetro (R$/km).
+
 ## 1.2.0 — 05/12/2026
 
 ### Abastecimentos e relatórios

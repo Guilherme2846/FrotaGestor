@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
-VERSAO = "1.2.0"
+VERSAO = "1.2.1"
 ARQUIVOS = """00_INSTALAR_E_ABRIR.cmd Abrir_Demonstracao.cmd Abrir_FrotaGestor.cmd
 Somente_Instalar.cmd Instalar_e_Abrir.ps1 COMECE_AQUI.txt README.md CHANGELOG.md app.py cofre.py contas.py
 esquema.py github_sync.py indicadores.py relatorios.py estilo.css requirements-backup.txt

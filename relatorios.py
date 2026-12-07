@@ -212,20 +212,46 @@ def documento_periodo(rows, filtros, inicio, fim, tipo, demonstracao=False):
         if len(grupos)>15:
             css += """@media print{td,th{padding:1.5px 4px}td{line-height:1.12}
                 h1{margin-top:10px}.destaque{padding:7px 12px}h2{margin-top:10px}}"""
+    css += """
+    .destaque{display:grid;grid-template-columns:32% 38% 30%;padding:0;border:1px solid #c4d8ce;border-radius:5px;overflow:hidden;break-inside:avoid}
+    .destaque div{width:auto;padding:10px 12px;font-size:10pt}
+    .destaque b{font-size:16pt;letter-spacing:-.03em;white-space:nowrap}
+    .destaque .principal{background:#164b41;color:white;font-weight:bold}
+    .principal b{font-size:20pt}
+    .custos{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;font-size:10pt;margin:10px 0}
+    .media{font-weight:bold;background:#e3f1eb;color:#104f42;border-left:2px solid #7fae99;padding-right:7px;print-color-adjust:exact}
+    th.media{background:#ceE6da}
+    td.media{font-size:1.07em}
+    .veiculo{display:flex;gap:10px;align-items:center;justify-content:space-between;border-bottom:1px solid #94b5a6;margin:16px 0 4px;padding-bottom:4px}
+    .veiculo span{overflow-wrap:anywhere}
+    .veiculo strong{white-space:nowrap;color:#105347;font-size:14pt}
+    .trecho{font-size:10pt;margin:4px 0 7px;break-after:avoid}
+    table{font-variant-numeric:tabular-nums}
+    th,td{overflow-wrap:normal}
+    td:nth-child(2),td small{overflow-wrap:anywhere}
+    @media print{.destaque{padding:0}.destaque div{padding:7px 9px}.destaque .principal{border-left:4px solid #164b41}
+    .veiculo,thead{break-after:avoid}table{break-before:avoid}}
+    """
+    if tipo=='conferencia':
+        css += 'td:nth-child(5) small{max-width:28mm;margin-left:auto;line-height:1.2}th,td{padding:5px 3px}td:first-child{white-space:nowrap}'
+    coluna_media=3 if tipo=='resumo' else 7
     demo='Simulação com dados fictícios' if demonstracao else ''
-    partes=[f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>{titulo}</title><style>{css}</style><nav><button onclick="window.print()">Imprimir ou salvar PDF</button></nav><main><header><b>FrotaGestor</b>{demo}</header><h1>{titulo}</h1><p>{periodo} · {esc(selecao or "Toda a frota")} · {len(rows)} lançamentos</p><div class="destaque"><div>Gasto com diesel + ARLA<b>R$ {fmt(gasto(rows))}</b></div><div>Preço médio do diesel<b>{medida(preco_produto(rows),"R$/L")}</b></div></div>
-    <p>Diesel + ARLA por km <b>{medida(cobertura(rows)[3],"R$/km")}</b> · Média de diesel <b>{medida(media_diesel(rows),"km/L")}</b></p>
-    <p>Diesel R$ {fmt(sum(r["valor"] for r in rows)/100)} · ARLA R$ {fmt(sum(r["valorarla"] for r in rows)/100)}</p>''']
+    custo_geral=cobertura(rows)[3]
+    partes=[f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>{titulo}</title><style>{css}</style><nav><button onclick="window.print()">Imprimir ou salvar PDF</button></nav><main><header><b>FrotaGestor</b>{demo}</header><h1>{titulo}</h1><p>{periodo} · {esc(selecao or "Toda a frota")} · {len(rows)} lançamentos</p><div class="destaque">
+    <div class="principal">Média geral de diesel<b>{medida(media_diesel(rows),"km/L")}</b></div>
+    <div>Gasto com diesel + ARLA<b>R$ {fmt(gasto(rows))}</b></div>
+    <div>Preço médio do diesel<b>{medida(preco_produto(rows),"R$/L")}</b></div></div>
+    <div class="custos"><span>Diesel <b>R$ {fmt(sum(r["valor"] for r in rows)/100)}</b></span><span>ARLA <b>R$ {fmt(sum(r["valorarla"] for r in rows)/100)}</b></span><span>Custo por km (diesel + ARLA) <b>{medida(custo_geral,"R$/km") if custo_geral is not None else "—"}</b></span></div>''']
     def cab(colunas):
-        return '<table><thead><tr>'+''.join('<th>'+c+'</th>' for c in colunas)+'</tr></thead><tbody>'
+        return '<table><thead><tr>'+''.join(('<th class="media">' if i==coluna_media else '<th>')+c+'</th>' for i,c in enumerate(colunas))+'</tr></thead><tbody>'
     def linha(valores):
-        return '<tr>'+''.join('<td>'+v+'</td>' for v in valores)+'</tr>'
+        return '<tr>'+''.join(('<td class="media">' if i==coluna_media else '<td>')+v+'</td>' for i,v in enumerate(valores))+'</tr>'
     if filtros.get('motorista') or filtros.get('posto'):
         partes.append('<p>O filtro identifica a nota de fechamento. A média pertence ao veículo no trecho completo.</p>')
     if any(r['misto'] for r in rows):
         partes.append('<p>Há trechos com mais de um motorista registrado.</p>')
     if tipo=='resumo':
-        partes.append('<h2>Consumo e custo por veículo</h2>'+cab(['Placa','Modelo','Km válidos','km/L','Diesel + ARLA<br>R$','Diesel + ARLA<br>R$/km']))
+        partes.append('<h2>Consumo e custo por veículo</h2>'+cab(['Placa','Modelo','Distância<br>km','Média<br>km/L','Diesel + ARLA<br>R$','Custo por km<br>R$/km']))
         for p,notas in [*grupos.items(),('',rows)]:
             modelos=', '.join(sorted({r['modelo'] for r in notas if r['modelo']})) if p else ''
             _,km,_,custo=cobertura(notas)
@@ -234,15 +260,20 @@ def documento_periodo(rows, filtros, inicio, fim, tipo, demonstracao=False):
     else:
         for p,notas in grupos.items():
             modelos=', '.join(sorted({r['modelo'] for r in notas if r['modelo']}))
-            partes.append(f'<h2>{esc(rotulo(p))} · {esc(modelos)}</h2><p>Diesel + ARLA · R$ {fmt(gasto(notas))} · {medida(cobertura(notas)[3],"R$/km")}</p>')
+            custo=cobertura(notas)[3]
+            partes.append(f'<h2 class="veiculo"><span>{esc(rotulo(p))} {esc(modelos)}</span><strong>Média · {medida(media_diesel(notas),"km/L")}</strong></h2>'
+                          f'<p class="trecho">Gasto com diesel + ARLA <b>R$ {fmt(gasto(notas))}</b> · Custo por km <b>{medida(custo,"R$/km") if custo is not None else "—"}</b></p>')
             partes.append(cab(['Data','Posto / motorista','Hodômetro<br>km','Trecho<br>km','Diesel<br>L','ARLA<br>L','Diesel + ARLA<br>R$','Média<br>km/L','Variação<br>%']))
             for r in notas:
                 m=media_diesel([r]); anterior=r['media_anterior']
                 tanque=('Parcial' if r['parcial'] else 'Cheio') if r['diesel'] else ''
-                partes.append(linha([date.fromisoformat(r['data']).strftime('%d/%m/%y'),esc(r['posto'] or '—')+'<small>'+esc(r['motorista'] or '—')+(' · trecho misto' if r['misto'] else '')+'</small>',fmt(r['km']/100),fmt(r['distancia']/100 if r['distancia'] else None),fmt(r['diesel']/1000,3)+'<small>'+esc(' · '.join(filter(None,[tanque,r['tipo_diesel'],r['situacao']])))+'</small>',fmt(r['arla']/1000,3),fmt(gasto([r])),fmt(m,3),fmt((m/anterior-1)*100 if anterior and m else None,1)]))
+                situacao=r['situacao']
+                if tanque=='Parcial' and situacao.startswith('Parcial'):
+                    situacao=situacao[len('Parcial'):].lstrip(' ·–—-')
+                partes.append(linha([date.fromisoformat(r['data']).strftime('%d/%m/%y'),esc(r['posto'] or '—')+'<small>'+esc(r['motorista'] or '—')+(' · trecho misto' if r['misto'] else '')+'</small>',fmt(r['km']/100),fmt(r['distancia']/100 if r['distancia'] else None),fmt(r['diesel']/1000,3)+'<small>'+esc(' · '.join(filter(None,[tanque,r['tipo_diesel'],situacao])))+'</small>',fmt(r['arla']/1000,3),fmt(gasto([r])),fmt(m,3),fmt((m/anterior-1)*100 if anterior and m else None,1)]))
             partes.append('</tbody></table>')
     if not rows: partes.append('<p>Nenhum lançamento para os filtros selecionados.</p>')
-    partes.append('<footer>O gasto soma as compras do período. A média e o custo por km usam os trechos válidos entre tanques cheios, incluindo os parciais intermediários.</footer></main></html>')
+    partes.append('<footer>Média (km/L) = distância ÷ litros de diesel. Custo por km (R$/km) = gasto com diesel e ARLA ÷ distância. Ambos usam trechos entre tanques cheios, incluindo parciais. O gasto total soma as compras do período.</footer></main></html>')
     return ''.join(partes)
 
 

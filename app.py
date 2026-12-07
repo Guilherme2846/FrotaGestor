@@ -896,7 +896,7 @@ class Handler(BaseHTTPRequestHandler):
                         confirmado = sync.load()._state().get('confirmado_em',confirmado)
                     except SyncError:
                         confirmado = 'Configuração indisponível neste perfil Windows'
-                corpo = f'<h1>Diagnóstico local</h1><p>Versão 1.2.0 · esquema {esquema} · criptografia {esc(cryptography.__version__)} · última sincronização confirmada (UTC) {esc(confirmado)}</p>'
+                corpo = f'<h1>Diagnóstico local</h1><p>Versão 1.2.1 · esquema {esquema} · criptografia {esc(cryptography.__version__)} · última sincronização confirmada (UTC) {esc(confirmado)}</p>'
                 corpo += '<h2>Últimas 100 alterações desta conta</h2><table><tr><th>Data UTC</th><th>Operador</th><th>Tipo</th><th>Registro</th><th>Ação</th><th>Motivo</th></tr>'
                 corpo += ''.join('<tr>'+''.join('<td>'+esc(v)+'</td>' for v in r)+'</tr>' for r in linhas)+'</table>'
                 return self.enviar(pagina('Diagnóstico',corpo))

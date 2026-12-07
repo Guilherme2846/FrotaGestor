@@ -12,7 +12,7 @@ def comparar_modelos(a, b):
     return (a > b) - (a < b)
 
 
-MODELO_NOTA = "COALESCE(NULLIF(modelo_limpo(notas.modelo),''),modelo_limpo(veiculo.detalhe))"
+MODELO_NOTA = "COALESCE(NULLIF(modelo_limpo(veiculo.detalhe),''),modelo_limpo(notas.modelo))"
 JUNCAO_VEICULO = """LEFT JOIN (SELECT chave AS placa_chave, detalhe FROM cadastros WHERE tipo='placa') veiculo
                     ON veiculo.placa_chave=lower(notas.placa)"""
 

@@ -31,6 +31,28 @@ class IndicadoresTeste(unittest.TestCase):
                motorista=pessoa,modelo='Modelo A',posto='Posto A',observacao='',arla='',valorarla='',chave=chave)
         app.gravar(dict(f,**extras))
 
+    def test_modelo_atual_em_notas_antigas(self):
+        self.nota('2026-11-01',100000,200,modelo='FH')
+        self.assertEqual(app.opcoes('modelo'),['FH'])
+        app.salvar_cadastro('placa',dict(nome='ABC1234',detalhe='FH'))
+        cadastro=app.registros('placa')[0]
+        app.salvar_cadastro('placa',dict(id=cadastro['id'],nome='ABC1234',detalhe='FH380',
+            motivo='Completar modelo',versao=app.versao_nota(cadastro)))
+        self.nota('2026-11-02',100500,200,modelo='FH380')
+        self.assertEqual(app.opcoes('modelo'),['FH380'])
+        self.assertEqual(app.consultar({'modelo':'FH'}),[])
+        rows=app.consultar({'modelo':'fh380'})
+        self.assertEqual([app.linha(r)[2] for r in rows],['FH380','FH380'])
+        self.assertEqual(app.media_diesel(rows),2.5)
+        for tipo in ['resumo','conferencia']:
+            doc=app.documento_periodo(rows,{},date(2026,11,1),date(2026,11,30),tipo)
+            self.assertIn('FH380',doc)
+            self.assertNotIn('FH, FH380',doc)
+        with app.banco() as con:
+            self.assertEqual(con.execute('SELECT modelo FROM notas WHERE id=1').fetchone()[0],'FH')
+            con.execute("UPDATE cadastros SET detalhe='  ' WHERE tipo='placa'")
+        self.assertEqual(app.consultar({},True)[0]['modelo'],'FH')
+
     def test_parcial_entre_meses_e_saidas(self):
         self.nota('2026-10-29',100000,200)
         self.nota('2026-10-30',100300,50,parcial=True)

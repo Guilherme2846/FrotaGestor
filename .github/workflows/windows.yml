@@ -26,6 +26,6 @@ jobs:
         with:
           name: FrotaGestor-Windows
           path: |
-            FrotaGestor_1.2.0_Windows.zip
-            FrotaGestor_1.2.0_Windows.sha256
+            FrotaGestor_1.2.1_Windows.zip
+            FrotaGestor_1.2.1_Windows.sha256
             inventario.txt

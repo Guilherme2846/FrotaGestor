@@ -99,7 +99,7 @@ A restauração salva uma cópia prévia sempre que algum arquivo SQLite local e
 
 Na aba Relatórios, selecione o período e os filtros. Abra o Relatório de abastecimentos A4 para consultar gastos e consumo por veículo, a Conferência A4 para revisar cada nota ou Médias para WhatsApp para copiar a mensagem por placa.
 
-## Atualização 1.2.0 e recuperação
+## Atualização 1.2.1 e recuperação
 
 1. Feche a janela do servidor. Copie a pasta da instalação para um local privado antes da atualização. Ela contém o banco de identidade e pode conter segredos antigos.
 2. Extraia o ZIP na pasta que contém o app.py existente, substitua os arquivos do programa e abra 00_INSTALAR_E_ABRIR.cmd. A atualização da dependência precisa de internet. O menu Diagnóstico informa a versão, o esquema, a versão efetiva da biblioteca, a última sincronização confirmada e as alterações recentes.
