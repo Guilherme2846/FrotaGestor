@@ -1,4 +1,4 @@
-name: Validar Gsys local
+name: Validar Nodek Fleet local
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -24,8 +24,8 @@ jobs:
         run: python empacotar.py .
       - uses: actions/upload-artifact@v4
         with:
-          name: Gsys-Windows
+          name: Nodek-Fleet-Windows
           path: |
-            Gsys_1.2.2_Windows.zip
-            Gsys_1.2.2_Windows.sha256
+            Nodek_Fleet_1.2.3_Windows.zip
+            Nodek_Fleet_1.2.3_Windows.sha256
             inventario.txt

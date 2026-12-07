@@ -1,6 +1,11 @@
-# Histórico de atualizações do Gsys
+# Histórico de atualizações do Nodek Fleet
 
 As versões aparecem da mais recente para a mais antiga. A data indica quando cada versão foi publicada.
+
+## 1.2.3 — 07/12/2026
+
+- Nodek Fleet passa a identificar o sistema, os relatórios e o instalador do Windows.
+- Para abrir, use Abrir_Nodek_Fleet.cmd. As contas e os backups existentes continuam compatíveis.
 
 ## 1.2.2 — 07/12/2026
 

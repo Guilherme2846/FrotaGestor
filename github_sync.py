@@ -33,7 +33,7 @@ CONFIG_NAME = 'github_backup.local.json'
 
 
 class SyncError(Exception):
-    """Erro exibível no Gsys, sem divulgar token ou chave."""
+    """Erro exibível no Nodek Fleet, sem divulgar token ou chave."""
 
 
 def banco_pronto(caminho: Path) -> bool:
@@ -138,7 +138,7 @@ class GitHubSync:
     def _github(self, method, endpoint, body=None):
         url = 'https://api.github.com/repos/' + self.config['repository']  + ('/' + endpoint if endpoint else '')
         headers = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
-                   'Authorization': 'Bearer ' + self.config['token'], 'User-Agent': 'Gsys-Local-Backup'}
+                   'Authorization': 'Bearer ' + self.config['token'], 'User-Agent': 'Nodek-Fleet-Local-Backup'}
         if body is not None:
             body = json.dumps(body).encode('utf-8')
             headers['Content-Type'] = 'application/json'
@@ -314,7 +314,7 @@ class GitHubSync:
         if len(encrypted) > MAX_BACKUP:
             raise SyncError('Backup criptografado maior que 25 MB. Guarde uma cópia local e use outro destino de backup.')
         timestamp = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
-        body = {'message': f"Backup Gsys | {self.config['device']} | {timestamp}",
+        body = {'message': f"Backup Nodek Fleet | {self.config['device']} | {timestamp}",
                 'content': base64.b64encode(encrypted).decode('ascii')}
         if sha:
             body['sha'] = sha

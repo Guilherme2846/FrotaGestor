@@ -237,7 +237,7 @@ def documento_periodo(rows, filtros, inicio, fim, tipo, demonstracao=False):
     coluna_media=3 if tipo=='resumo' else 7
     demo='Simulação com dados fictícios' if demonstracao else ''
     custo_geral=cobertura(rows)[3]
-    partes=[f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>{titulo}</title><style>{css}</style><nav><button onclick="window.print()">Imprimir ou salvar PDF</button></nav><main><header><b>Gsys</b>{demo}</header><h1>{titulo}</h1><p>{periodo} · {esc(selecao or "Toda a frota")} · {len(rows)} lançamentos</p><div class="destaque">
+    partes=[f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>{titulo}</title><style>{css}</style><nav><button onclick="window.print()">Imprimir ou salvar PDF</button></nav><main><header><b>Nodek Fleet</b>{demo}</header><h1>{titulo}</h1><p>{periodo} · {esc(selecao or "Toda a frota")} · {len(rows)} lançamentos</p><div class="destaque">
     <div class="principal">Média geral de diesel<b>{medida(media_diesel(rows),"km/L")}</b></div>
     <div>Gasto com diesel + ARLA<b>R$ {fmt(gasto(rows))}</b></div>
     <div>Preço médio do diesel<b>{medida(preco_produto(rows),"R$/L")}</b></div></div>

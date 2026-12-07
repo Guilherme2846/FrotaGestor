@@ -373,7 +373,7 @@ def pagina(titulo,body):
         body = '<p class="ambiente"><strong>Demonstração</strong> · Dados fictícios</p>' + body
     if 'data-placa' in body:
         body += MASCARA_PLACA
-    return f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{titulo} · Gsys</title><link rel="stylesheet" href="/estilo.css"><header><div><a href="/"><b>Gsys</b></a><nav class="menu"><a href="/">Abastecimentos</a><a href="/relatorios">Relatórios</a><a href="/cadastros">Cadastros</a><a href="/backup">Baixar backup</a><a href="/sincronizacao">Sincronização GitHub</a><a href="/diagnostico">Diagnóstico</a><form method="post" action="/sair"><input type="hidden" name="token" value="{usuario_ativo.get()["csrf"]}"><button>Sair · {esc(usuario_ativo.get()["email"])}</button></form></nav></div></header><main>{body}</main></html>'''
+    return f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{titulo} · Nodek Fleet</title><link rel="stylesheet" href="/estilo.css"><header><div><a href="/"><b>Nodek Fleet</b></a><nav class="menu"><a href="/">Abastecimentos</a><a href="/relatorios">Relatórios</a><a href="/cadastros">Cadastros</a><a href="/backup">Baixar backup</a><a href="/sincronizacao">Sincronização GitHub</a><a href="/diagnostico">Diagnóstico</a><form method="post" action="/sair"><input type="hidden" name="token" value="{usuario_ativo.get()["csrf"]}"><button>Sair · {esc(usuario_ativo.get()["email"])}</button></form></nav></div></header><main>{body}</main></html>'''
 def destino_relatorio(consulta):
     filtros = {k:v[-1] for k,v in parse_qs(consulta).items()
                if k in ('de','ate','placa','modelo','posto','motorista','indicador')}
@@ -656,7 +656,7 @@ class Handler(BaseHTTPRequestHandler):
         return True
     def acesso_recusado(self, motivo):
         url = f'http://127.0.0.1:{PORT}/'
-        return self.enviar(f'<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Reabrir Gsys</title><main><h1>Reabra o Gsys</h1><p>{esc(motivo)}</p><a href="{url}">Abrir o sistema nesta janela</a></main></html>',status=403)
+        return self.enviar(f'<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Reabrir Nodek Fleet</title><main><h1>Reabra o Nodek Fleet</h1><p>{esc(motivo)}</p><a href="{url}">Abrir o sistema nesta janela</a></main></html>',status=403)
 
     def end_headers(self):
         self.send_header('X-Frame-Options','DENY')
@@ -684,8 +684,8 @@ class Handler(BaseHTTPRequestHandler):
         senha = 'Nova senha (15 ou mais caracteres)' if cadastro else 'Senha'
         outra = '<a href="/login">Já tenho conta</a>' if cadastro else '<a href="/criar-conta">Criar minha conta</a>'
         mensagem = f'<p role="alert">{esc(erro)}</p>' if erro else ''
-        ambiente = 'Gsys · Demonstração' if self.server.contas.demo else 'Gsys'
-        return self.enviar(f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{titulo} · Gsys</title><link rel="stylesheet" href="/estilo.css"><main><p>{ambiente}</p><h1>{titulo}</h1>
+        ambiente = 'Nodek Fleet · Demonstração' if self.server.contas.demo else 'Nodek Fleet'
+        return self.enviar(f'''<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{titulo} · Nodek Fleet</title><link rel="stylesheet" href="/estilo.css"><main><p>{ambiente}</p><h1>{titulo}</h1>
             <form class="nota" method="post" action="{acao}">{mensagem}<input type="hidden" name="token" value="{self.server.contas.form_token}">
             <label>E-mail<input type="email" name="email" value="{esc(email)}" autocomplete="username" required maxlength="254"></label>
             <label>{senha}<input type="password" name="senha" autocomplete="{'new-password' if cadastro else 'current-password'}" maxlength="256" {'minlength="15"' if cadastro else ''} required></label>{extra}
@@ -896,7 +896,7 @@ class Handler(BaseHTTPRequestHandler):
                         confirmado = sync.load()._state().get('confirmado_em',confirmado)
                     except SyncError:
                         confirmado = 'Configuração indisponível neste perfil Windows'
-                corpo = f'<h1>Diagnóstico local</h1><p>Versão 1.2.2 · esquema {esquema} · criptografia {esc(cryptography.__version__)} · última sincronização confirmada (UTC) {esc(confirmado)}</p>'
+                corpo = f'<h1>Diagnóstico local</h1><p>Versão 1.2.3 · esquema {esquema} · criptografia {esc(cryptography.__version__)} · última sincronização confirmada (UTC) {esc(confirmado)}</p>'
                 corpo += '<h2>Últimas 100 alterações desta conta</h2><table><tr><th>Data UTC</th><th>Operador</th><th>Tipo</th><th>Registro</th><th>Ação</th><th>Motivo</th></tr>'
                 corpo += ''.join('<tr>'+''.join('<td>'+esc(v)+'</td>' for v in r)+'</tr>' for r in linhas)+'</table>'
                 return self.enviar(pagina('Diagnóstico',corpo))
@@ -1066,6 +1066,6 @@ if __name__=='__main__':
         url=f'http://127.0.0.1:{PORT}'
         if demonstracao:
             url += '/relatorios?de=2026-11-01&ate=2026-11-30&indicador=gasto'
-        print('Gsys em '+url,flush=True)
+        print('Nodek Fleet em '+url,flush=True)
         if os.environ.get('FROTA_SEM_NAVEGADOR')!='1': webbrowser.open(url)
         servidor.serve_forever()
