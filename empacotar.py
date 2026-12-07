@@ -5,8 +5,8 @@ from pathlib import Path
 import sys
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
-VERSAO = "1.2.1"
-ARQUIVOS = """00_INSTALAR_E_ABRIR.cmd Abrir_Demonstracao.cmd Abrir_FrotaGestor.cmd
+VERSAO = "1.2.2"
+ARQUIVOS = """00_INSTALAR_E_ABRIR.cmd Abrir_Demonstracao.cmd Abrir_Gsys.cmd
 Somente_Instalar.cmd Instalar_e_Abrir.ps1 COMECE_AQUI.txt README.md CHANGELOG.md app.py cofre.py contas.py
 esquema.py github_sync.py indicadores.py relatorios.py estilo.css requirements-backup.txt
 test_contas.py test_github_sync.py test_revisao.py""".split()
@@ -21,7 +21,7 @@ def empacotar(destino):
     if not ultima.startswith(prefixo):
         raise ValueError(f'Atualize o CHANGELOG.md com a versão {VERSAO} e a data de publicação.')
     datetime.strptime(ultima.removeprefix(prefixo), '%d/%m/%Y')
-    arquivo = destino/f'FrotaGestor_{VERSAO}_Windows.zip'
+    arquivo = destino/f'Gsys_{VERSAO}_Windows.zip'
     with ZipFile(arquivo,'w') as pacote:
         for nome in sorted(ARQUIVOS):
             info = ZipInfo(nome)

@@ -93,7 +93,7 @@ class BackupTeste(unittest.TestCase):
         db = root/'dados'/'frota.sqlite'
         create_db(db, folder)
         sync = GitHubSync(root,'minha-conta@exemplo.com',db)
-        sync.save_config('Guilherme2846/FrotaGestor-Backups','github_pat_'+'X'*32,self.key,device)
+        sync.save_config('empresa/backup-privado','github_pat_'+'X'*32,self.key,device)
         return sync
 
     def names(self, sync):
@@ -149,7 +149,7 @@ class BackupTeste(unittest.TestCase):
         self.assertEqual(self.names(self.a),['trabalho'])
         with self.assertRaisesRegex(SyncError,'versão'):
             self.a.upload()
-        self.b.save_config('Guilherme2846/FrotaGestor-Backups','github_pat_'+'X'*32,'c1'*32,'Casa',confirmar_troca=True)
+        self.b.save_config('empresa/backup-privado','github_pat_'+'X'*32,'c1'*32,'Casa',confirmar_troca=True)
         # Outra chave localiza outro arquivo (por conta), sem expor backup anterior.
         self.assertFalse(self.b.status()['exists'])
 
@@ -221,7 +221,7 @@ class SincronizacaoHTTPTeste(unittest.TestCase):
         self.assertEqual(status,200)
         self.assertIn(b'Gerar chave nova',html)
         csrf=re.search(rb'name="token" value="([^"]+)"',html)[1].decode()
-        cfg={'token':csrf, 'repository':'Guilherme2846/FrotaGestor-Backups',
+        cfg={'token':csrf, 'repository':'empresa/backup-privado',
              'github_token':'github_pat_'+'X'*32,'key':'a7'*32, 'device':'Trabalho'}
         status,_,_=self.request('/sincronizacao/configurar',cookie,cfg)
         self.assertEqual(status,303)
@@ -282,7 +282,7 @@ class RecuperacaoBaseExcluidaTeste(unittest.TestCase):
         cookie = headers['Set-Cookie'].split(';')[0]
         _,_,page = self.request('/sincronizacao',cookie)
         csrf = re.search(rb'name="token" value="([^"]+)"',page)[1].decode()
-        config={'token':csrf,'repository':'Guilherme2846/FrotaGestor-Backups',
+        config={'token':csrf,'repository':'empresa/backup-privado',
                 'github_token':'github_pat_'+'X'*32,'key':'a7'*32,'device':'Trabalho'}
         self.assertEqual(self.request('/sincronizacao/configurar',cookie,config)[0],303)
         # adiciona dado real ao banco da conta
@@ -309,7 +309,7 @@ class RecuperacaoBaseExcluidaTeste(unittest.TestCase):
 
     def test_arquivo_sqlite_vazio_apos_erro_tambem_recupera(self):
         s=GitHubSync(self.root,'eu@local.test',self.db)
-        s.save_config('Guilherme2846/FrotaGestor-Backups','github_pat_'+'X'*32,'f1'*32,'Trabalho')
+        s.save_config('empresa/backup-privado','github_pat_'+'X'*32,'f1'*32,'Trabalho')
         create_db(self.db,'anterior')
         s.upload()
         self.db.write_bytes(b'')

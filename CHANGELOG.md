@@ -1,6 +1,11 @@
-# Histórico de atualizações do FrotaGestor
+# Histórico de atualizações do Gsys
 
 As versões aparecem da mais recente para a mais antiga. A data indica quando cada versão foi publicada.
+
+## 1.2.2 — 07/12/2026
+
+- Nome provisório Gsys no login, menus, relatórios, instalador e atalhos do Windows.
+- Abra o sistema pelo arquivo Abrir_Gsys.cmd. As contas e o endereço dos backups anteriores são preservados.
 
 ## 1.2.1 — 07/12/2026
 

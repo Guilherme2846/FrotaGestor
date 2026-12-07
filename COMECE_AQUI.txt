@@ -1,21 +1,21 @@
-FROTAGESTOR - PACOTE AUTOINSTALAVEL (Windows 10/11)
+Gsys - PACOTE AUTOINSTALAVEL (Windows 10/11)
 ===================================================
 
 PRIMEIRO USO, MESMO EM PC SEM PYTHON:
 1. Extraia o ZIP INTEIRO para uma pasta definitiva, por exemplo:
-   Documentos\FrotaGestor
+   Documentos\Gsys
 2. Conecte o PC a internet (somente no primeiro preparo e para o GitHub).
 3. De dois cliques em: 00_INSTALAR_E_ABRIR.cmd
 4. O programa verifica o Python, instala se faltar e prepara a criptografia.
-5. O FrotaGestor abre no navegador e cria um atalho na Area de Trabalho.
+5. O Gsys abre no navegador e cria um atalho na Area de Trabalho.
 
 NO DIA A DIA:
-- Abra o atalho FrotaGestor ou Abrir_FrotaGestor.cmd.
+- Abra o atalho Gsys ou Abrir_Gsys.cmd.
 - Nao precisa instalar dependencias novamente se o ambiente estiver pronto.
 - O aplicativo e seu banco SQLite sao locais. GitHub e usado so
   quando voce clicar em Enviar ou Restaurar na tela de sincronizacao.
 
-SE JA TEM O FROTAGESTOR E DADOS REAIS:
+SE JA TEM O Gsys E DADOS REAIS:
 - Feche a janela do programa.
 - Faca copia da pasta anterior INTEIRA (incluindo dados/).
 - Extraia o pacote NOVO dentro da pasta EXISTENTE, substituindo

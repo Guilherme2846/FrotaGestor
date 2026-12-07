@@ -13,7 +13,7 @@ EXTRAS = {
 
 def preparar(con):
     if con.execute('PRAGMA user_version').fetchone()[0]>VERSAO:
-        raise ValueError('Esta base requer uma versão mais recente do FrotaGestor.')
+        raise ValueError('Esta base requer uma versão mais recente do Gsys.')
     con.executescript("""CREATE TABLE IF NOT EXISTS notas(
     id INTEGER PRIMARY KEY, data TEXT NOT NULL, placa TEXT NOT NULL, modelo TEXT NOT NULL,
     motorista TEXT NOT NULL, posto TEXT NOT NULL, km INTEGER NOT NULL,

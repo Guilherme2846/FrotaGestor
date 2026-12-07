@@ -1,4 +1,4 @@
-﻿# FrotaGestor | inicializador autoinstalavel para Windows 10/11
+﻿# Gsys | inicializador autoinstalavel para Windows 10/11
 # Instala Python apenas se necessario; a dependencia cryptography fica isolada nesta pasta.
 # Nao altera nem remove a pasta dados/ nem o arquivo github_backup.local.json.
 param(
@@ -9,7 +9,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Pasta = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Venv = Join-Path $Pasta '.frotagestor_venv'
+$Venv = Join-Path $Pasta '.gsys_venv'
+if (-not (Test-Path -LiteralPath $Venv) -and (Test-Path -LiteralPath (Join-Path $Pasta '.frotagestor_venv\Scripts\python.exe'))) {
+    $Venv = Join-Path $Pasta '.frotagestor_venv'
+}
 $VenvPython = Join-Path $Venv 'Scripts\python.exe'
 $MarcaPython = 'FG_PYTHON_OK_8011'
 $Dependencias = Join-Path $Pasta 'requirements-backup.txt'
@@ -18,11 +21,13 @@ if ($LinhaCrypto -notmatch '^cryptography==([0-9]+\.[0-9]+\.[0-9]+)$') { throw '
 $VersaoCrypto = $Matches[1]
 $MarcaDependencia = 'FG_CRYPTO_OK_8011'
 $VersaoGerenciada = '3.13.17'
-$PastaPythonGerenciado = Join-Path $env:LOCALAPPDATA 'Programs\FrotaGestor\Python313'
+$PastaPythonGerenciado = Join-Path $env:LOCALAPPDATA 'Programs\Gsys\Python313'
+$Anterior = Join-Path $env:LOCALAPPDATA 'Programs\FrotaGestor\Python313'
+if (Test-Path -LiteralPath (Join-Path $Anterior 'python.exe')) { $PastaPythonGerenciado = $Anterior }
 $ExePythonGerenciado = Join-Path $PastaPythonGerenciado 'python.exe'
 
 function Mensagem([string]$Texto) {
-    Write-Host ("[FrotaGestor] " + $Texto) -ForegroundColor Cyan
+    Write-Host ("[Gsys] " + $Texto) -ForegroundColor Cyan
 }
 function Testar-Python([string]$Executavel, [string[]]$Prefixo = @()) {
     if ([string]::IsNullOrWhiteSpace($Executavel)) { return $false }
@@ -73,7 +78,7 @@ function Instalar-PythonOficial {
     if (-not [Environment]::Is64BitOperatingSystem) {
         throw 'Este instalador automatico requer Windows 64 bits (x64).'
     }
-    $ArquivoInstalador = Join-Path ([IO.Path]::GetTempPath()) "FrotaGestor-Python-$VersaoGerenciada-amd64.exe"
+    $ArquivoInstalador = Join-Path ([IO.Path]::GetTempPath()) "Gsys-Python-$VersaoGerenciada-amd64.exe"
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     if (Test-Path -LiteralPath $ArquivoInstalador) {
         $HashAtual = (Get-FileHash -LiteralPath $ArquivoInstalador -Algorithm SHA256).Hash
@@ -106,7 +111,7 @@ function Instalar-PythonOficial {
 }
 function Criar-Ambiente([hashtable]$Interpretador) {
     if (-not (Testar-Python $VenvPython)) {
-        Mensagem 'Preparando ambiente exclusivo do FrotaGestor...'
+        Mensagem 'Preparando ambiente exclusivo do Gsys...'
         $Origem = $Interpretador.Exe
         $Prefixo = [string[]]$Interpretador.Args
         & $Origem @Prefixo '-m' 'venv' $Venv
@@ -115,7 +120,7 @@ function Criar-Ambiente([hashtable]$Interpretador) {
         }
     }
     if (-not (Testar-Dependencia $VenvPython)) {
-        Mensagem 'Instalando biblioteca de criptografia (somente dentro da pasta FrotaGestor)...'
+        Mensagem 'Instalando biblioteca de criptografia (somente dentro da pasta Gsys)...'
         & $VenvPython '-m' 'pip' 'install' '--disable-pip-version-check' '--no-input' '--only-binary=:all:' '--retries' '2' '--timeout' '35' '--requirement' $Dependencias
         if ($LASTEXITCODE -ne 0) {
             throw 'Nao foi possivel instalar a criptografia. Confirme a internet e tente novamente.'
@@ -129,23 +134,23 @@ function Criar-Atalho {
     try {
         $Desktop = [Environment]::GetFolderPath('Desktop')
         if ([string]::IsNullOrWhiteSpace($Desktop) -or -not (Test-Path -LiteralPath $Desktop)) { return }
-        $Atalho = Join-Path $Desktop 'FrotaGestor.lnk'
+        $Atalho = Join-Path $Desktop 'Gsys.lnk'
         if (Test-Path -LiteralPath $Atalho) { return }
         $Shell = New-Object -ComObject WScript.Shell
         $Link = $Shell.CreateShortcut($Atalho)
-        $Link.TargetPath = Join-Path $Pasta 'Abrir_FrotaGestor.cmd'
+        $Link.TargetPath = Join-Path $Pasta 'Abrir_Gsys.cmd'
         $Link.WorkingDirectory = $Pasta
-        $Link.Description = 'Abrir FrotaGestor local'
+        $Link.Description = 'Abrir Gsys local'
         $Link.Save()
-        Mensagem 'Atalho FrotaGestor criado na Area de Trabalho.'
+        Mensagem 'Atalho Gsys criado na Area de Trabalho.'
     } catch {
-        Write-Host 'Nao foi possivel criar o atalho. Voce pode usar Abrir_FrotaGestor.cmd normalmente.'
+        Write-Host 'Nao foi possivel criar o atalho. Voce pode usar Abrir_Gsys.cmd normalmente.'
     }
 }
 try {
     if (-not (Test-Path -LiteralPath (Join-Path $Pasta 'app.py')) -or
         -not (Test-Path -LiteralPath (Join-Path $Pasta 'github_sync.py'))) {
-        throw 'Arquivos do FrotaGestor ausentes. Extraia o ZIP inteiro na mesma pasta.'
+        throw 'Arquivos do Gsys ausentes. Extraia o ZIP inteiro na mesma pasta.'
     }
     Write-Host ''
     Mensagem 'Verificando requisitos...'
@@ -165,11 +170,11 @@ try {
     if (-not $SemAtalho) { Criar-Atalho }
     if ($Modo -eq 'instalar') {
         Write-Host ''
-        Write-Host 'Instalacao concluida. Abra Abrir_FrotaGestor.cmd quando quiser.' -ForegroundColor Green
+        Write-Host 'Instalacao concluida. Abra Abrir_Gsys.cmd quando quiser.' -ForegroundColor Green
         exit 0
     }
     Write-Host ''
-    Mensagem 'Abrindo FrotaGestor em http://127.0.0.1:8011 ...'
+    Mensagem 'Abrindo Gsys em http://127.0.0.1:8011 ...'
     Push-Location $Pasta
     try {
         if ($Modo -eq 'demonstracao') {
@@ -181,7 +186,7 @@ try {
     } finally {
         Pop-Location
     }
-    if ($CodigoSaida -ne 0) { throw "FrotaGestor encerrou com codigo $CodigoSaida." }
+    if ($CodigoSaida -ne 0) { throw "Gsys encerrou com codigo $CodigoSaida." }
     exit 0
 } catch {
     Write-Host ''

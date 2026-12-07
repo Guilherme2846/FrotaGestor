@@ -1,8 +1,8 @@
-# FrotaGestor · Abastecimentos
+# Gsys · Abastecimentos
 
 [Histórico de atualizações por versão e data](CHANGELOG.md)
 
-Aplicação local em Python 3.10+ e SQLite; o módulo de backup do GitHub requer a biblioteca `cryptography`. No Windows, extraia o ZIP e dê dois cliques em **`00_INSTALAR_E_ABRIR.cmd`**. O instalador aproveita Python já existente ou instala a versão oficial 3.13.17 se não houver Python compatível; prepara um ambiente isolado na pasta `.frotagestor_venv/`. Quando estiver pronto, inicia o sistema em http://127.0.0.1:8011 e cria um atalho na Área de Trabalho (quando possível). O primeiro preparo requer internet. Nas próximas vezes, abra **`Abrir_FrotaGestor.cmd`** ou o atalho. Mantenha a janela do programa aberta; Ctrl+C encerra.
+Aplicação local em Python 3.10+ e SQLite; o módulo de backup do GitHub requer a biblioteca `cryptography`. No Windows, extraia o ZIP e dê dois cliques em **`00_INSTALAR_E_ABRIR.cmd`**. O instalador aproveita Python já existente ou instala a versão oficial 3.13.17 se não houver Python compatível; prepara um ambiente isolado na pasta do programa. Quando estiver pronto, inicia o sistema em http://127.0.0.1:8011 e cria um atalho na Área de Trabalho (quando possível). O primeiro preparo requer internet. Nas próximas vezes, abra **`Abrir_Gsys.cmd`** ou o atalho. Mantenha a janela do programa aberta; Ctrl+C encerra.
 
 Cadastre uma nota com diesel, ARLA ou ambos. Informe litros com até três casas decimais, km e valores com até duas. Use vírgula decimal. O relatório permite filtrar por placa, modelo ou período, imprimir e exportar o resultado completo para CSV.
 
@@ -22,7 +22,7 @@ Abra Abrir_Demonstracao.cmd para experimentar na aba que o atalho abrir. A demon
 
 ## Primeira utilização
 
-Extraia o ZIP em uma pasta permanente. Abra Abrir_FrotaGestor.cmd para usar a base real ou Abrir_Demonstracao.cmd para experimentar. Na primeira abertura, a base real começa vazia. No primeiro lançamento de uma placa, o tanque completo inicia a referência de consumo. Um parcial registra a compra e aguarda o próximo fechamento.
+Extraia o ZIP em uma pasta permanente. Abra Abrir_Gsys.cmd para usar a base real ou Abrir_Demonstracao.cmd para experimentar. Na primeira abertura, a base real começa vazia. No primeiro lançamento de uma placa, o tanque completo inicia a referência de consumo. Um parcial registra a compra e aguarda o próximo fechamento.
 
 Para atualizar uma instalação existente, faça o backup no menu, feche a janela do sistema e copie os arquivos desta versão para a pasta da instalação. Os bancos ficam em dados/. A pasta em que você abre o programa determina qual base ele utiliza.
 
@@ -34,10 +34,10 @@ criptografado com AES-256-GCM. O login e a senha são mantidos localmente em `da
 
 ### Primeira instalação
 
-1. Feche o FrotaGestor e faça uma cópia de toda a pasta do programa, **inclusive `dados/`**.
+1. Feche o Gsys e faça uma cópia de toda a pasta do programa, **inclusive `dados/`**.
 2. Extraia o pacote na pasta onde quer manter o sistema. Execute **`00_INSTALAR_E_ABRIR.cmd`** (com internet na primeira vez). Ele prepara os requisitos sem precisar de XAMPP.
 3. Faça login e clique em **Sincronização GitHub** no menu.
-4. Informe `Guilherme2846/FrotaGestor-Backups` (repositório **privado**), o token fine-grained
+4. Informe o nome do repositório usado nos dois computadores no formato `usuario/repositorio` (repositório **privado**), o token fine-grained
    com permissão `Contents: Read and write` **somente nesse repositório**, e um nome para o PC,
    por exemplo `Trabalho`.
 5. Clique em **Gerar chave nova** e copie a chave de 64 caracteres para um local seguro. **Sem
@@ -47,7 +47,7 @@ criptografado com AES-256-GCM. O login e a senha são mantidos localmente em `da
 ### No outro computador
 
 1. Extraia esta mesma versão e execute **`00_INSTALAR_E_ABRIR.cmd`**. A biblioteca `cryptography` será instalada automaticamente, se necessário.
-2. Crie sua conta *local* no FrotaGestor usando **o mesmo e-mail** da conta do primeiro PC.
+2. Crie sua conta *local* no Gsys usando **o mesmo e-mail** da conta do primeiro PC.
    A senha pode ser diferente, porque as contas de login não são sincronizadas.
 3. Em **Sincronização GitHub**, configure o mesmo repositório, o token e **a mesma chave
    de criptografia**, mas coloque o nome do segundo computador como `Casa`.
@@ -71,12 +71,12 @@ criptografado com AES-256-GCM. O login e a senha são mantidos localmente em `da
   contas de login e outros bancos locais, copie `dados/` separadamente quando necessário.
 - O módulo limita cada backup criptografado a 25 MB. Para bancos maiores, use outro método.
 - Se o token expirar, gere outro token com a mesma permissão e atualize-o na tela.
-- Acesso ao GitHub requer internet; o restante do FrotaGestor funciona sem conexão.
-- Se quiser executar os testes, use `.frotagestor_venv\Scripts\python.exe -m unittest -q test_contas test_github_sync` com o app fechado.
+- Acesso ao GitHub requer internet; o restante do Gsys funciona sem conexão.
+- Se quiser executar os testes, use `python -m unittest discover` no ambiente Python do programa com o app fechado.
 
 ## Recuperar quando o banco local foi apagado
 
-Se a pasta `dados/` ainda tem `contas.sqlite` e a configuração desta conta está disponível no mesmo perfil Windows, feche o FrotaGestor e reabra **Abrir_FrotaGestor.cmd**. Com a sessão existente, a aplicação redirecionará automaticamente para **Sincronização GitHub** quando detectar ausência das tabelas da conta. Com o login novo, também abrirá a tela de sincronização. Use **Restaurar backup selecionado** para baixar os abastecimentos e cadastros.
+Se a pasta `dados/` ainda tem `contas.sqlite` e a configuração desta conta está disponível no mesmo perfil Windows, feche o Gsys e reabra **Abrir_Gsys.cmd**. Com a sessão existente, a aplicação redirecionará automaticamente para **Sincronização GitHub** quando detectar ausência das tabelas da conta. Com o login novo, também abrirá a tela de sincronização. Use **Restaurar backup selecionado** para baixar os abastecimentos e cadastros.
 
 Se a configuração não existir mais, informe o mesmo repositório, token e **a mesma chave de criptografia** usados no envio anterior. Faça login usando a conta local correspondente ao e-mail do backup. Não clique em Enviar antes de confirmar que os dados voltaram. Caso `contas.sqlite` também tenha sido apagado, será necessário recriar a conta local usando **o mesmo e-mail**, configurar novamente a sincronização e restaurar.
 
@@ -86,12 +86,12 @@ A restauração salva uma cópia prévia sempre que algum arquivo SQLite local e
 ## Instalação automática no Windows
 
 - **Iniciar tudo com um clique:** `00_INSTALAR_E_ABRIR.cmd`.
-- **Uso normal:** `Abrir_FrotaGestor.cmd` ou atalho `FrotaGestor` na Área de Trabalho.
+- **Uso normal:** `Abrir_Gsys.cmd` ou atalho `Gsys` na Área de Trabalho.
 - **Demonstração:** `Abrir_Demonstracao.cmd`.
 - **Somente preparar (sem abrir):** `Somente_Instalar.cmd`.
 - O bootstrap é **online na primeira instalação**: se não houver Python compatível, baixa e instala **Python 3.13.17** a partir de `python.org`, verificando o SHA-256 e a assinatura da Python Software Foundation. Instala apenas no perfil do usuário, sem exigir alterações no PATH global. Verifica depois a criptografia e instala `cryptography==51.0.1` num ambiente isolado, apenas se ela estiver indisponível.
 - Se Python e dependências já estiverem preparados, **não baixa nem reinstala** nada. No trabalho, as políticas corporativas podem impedir a instalação automática: nesse caso, consulte o suporte de TI.
-- O pacote **não inclui `dados/` nem `github_backup.local.json`**. Não os exclua ao atualizar. O ambiente `.frotagestor_venv/` é recriado se mudar de PC ou ficar inválido.
+- O pacote **não inclui `dados/` nem `github_backup.local.json`**. Não os exclua ao atualizar. O ambiente Python é recriado se mudar de PC ou ficar inválido.
 - A sincronização pelo GitHub é manual. O primeiro preparo precisa de internet, mas o cadastro e consultas locais funcionam offline depois de preparados.
 - As versões 3.13.17 (Python) e 51.0.1 (`cryptography`) foram escolhidas para instalação reproduzível, mas esta instalação não substitui futuras atualizações de segurança. Revise as versões periodicamente.
 
@@ -99,7 +99,7 @@ A restauração salva uma cópia prévia sempre que algum arquivo SQLite local e
 
 Na aba Relatórios, selecione o período e os filtros. Abra o Relatório de abastecimentos A4 para consultar gastos e consumo por veículo, a Conferência A4 para revisar cada nota ou Médias para WhatsApp para copiar a mensagem por placa.
 
-## Atualização 1.2.1 e recuperação
+## Atualização 1.2.2 e recuperação
 
 1. Feche a janela do servidor. Copie a pasta da instalação para um local privado antes da atualização. Ela contém o banco de identidade e pode conter segredos antigos.
 2. Extraia o ZIP na pasta que contém o app.py existente, substitua os arquivos do programa e abra 00_INSTALAR_E_ABRIR.cmd. A atualização da dependência precisa de internet. O menu Diagnóstico informa a versão, o esquema, a versão efetiva da biblioteca, a última sincronização confirmada e as alterações recentes.
